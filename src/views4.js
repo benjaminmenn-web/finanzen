@@ -28,7 +28,7 @@ function proposal(m, y) {
   const rows = {}, cur = ym(today());
   const src = i => { const a = (+y - 1) + '-' + String(i + 1).padStart(2, '0'); return a >= cur ? (+y - 2) + '-' + String(i + 1).padStart(2, '0') : a; };
   for (const a of m.meta.accounts) {
-    const c = m.clsOf(a.id); if (a.inactive || ![1, 3, 4].includes(c)) continue;
+    const c = m.clsOf(a.id); if (a.inactive || ![1, 3, 4].includes(c) || m.ent(a.id) === 'g') continue;
     const v = MON.map((_, i) => Math.max(0, actual(m, a.id, src(i))));
     if (v.some(x => x > 0.5)) rows[a.id] = v.map(x => Math.round(x));
   }
@@ -48,7 +48,7 @@ export function cashflow(view) {
   const plan = m.meta.plans?.[year];
   if (!plan) return emptyPlan(view);
   const ms = months(year);
-  const ids = Object.keys(plan.rows).map(Number).filter(id => m.acc(id));
+  const ids = Object.keys(plan.rows).map(Number).filter(id => m.acc(id) && m.inScope(id));
   const sectionRows = SECTIONS.map(s => ({ s, ids: ids.filter(id => secOf(m, id) === s).sort((a, b) => (s.byCat ? (m.catMap().get(m.acc(a).cat)?.name || '').localeCompare(m.catMap().get(m.acc(b).cat)?.name || '', 'de') : 0) || m.accName(a).localeCompare(m.accName(b), 'de')) })).filter(x => x.ids.length);
   const val = (id, i) => plan.rows[id]?.[i] || 0;
   const secSum = (x, i) => r2(x.ids.reduce((a, id) => a + val(id, i), 0));
@@ -97,7 +97,7 @@ export function cashflow(view) {
   $('#ny').onclick = async () => { await flush(); year = String(+year + 1); cashflow(view); };
   $('#addRow').onclick = async () => {
     await flush();
-    const dd = modal(`<h2>Konto zum Plan hinzufügen</h2><form id="af"><label>Konto<select name="a" required>${accOptions(m, null, { filter: a => !!secOf(m, a.id) && !plan.rows[a.id] })}</select></label><div class="row end"><button class="primary">Hinzufügen</button></div></form>`);
+    const dd = modal(`<h2>Konto zum Plan hinzufügen</h2><form id="af"><label>Konto<select name="a" required>${accOptions(m, null, { filter: a => !!secOf(m, a.id) && !plan.rows[a.id] && m.inScope(a.id) })}</select></label><div class="row end"><button class="primary">Hinzufügen</button></div></form>`);
     $('#af', dd).onsubmit = async ev => { ev.preventDefault(); const a = +ev.target.a.value; if (!a) return; await Vt().saveMeta(meta => { meta.plans[year].rows[a] = Array(12).fill(0); }); dd.close(); };
   };
   $('#fix').onclick = async () => {

@@ -108,7 +108,7 @@ export function shell() {
     <nav class="side"><a class="brand" href="#start">Finanzen</a>${NAV.map(([k, l]) => `<a href="#${k}" data-k="${k}">${l}</a>`).join('')}
       <button class="primary add" id="addBtn">+ Buchung</button>
       <p class="small muted who">${h(app.user.email || '')}<br><a href="#" id="lockBtn">Sperren</a> · <a href="#" id="langBtn" data-raw>${lang() === 'en' ? 'Deutsch' : 'English'}</a></p></nav>
-    <main id="view" tabindex="-1"></main>
+    <div class="mainwrap"><div id="scopebar"></div><main id="view" tabindex="-1"></main></div>
     <nav class="tabbar"><a href="#start" data-k="start">Übersicht</a><a href="#buchungen" data-k="buchungen">Buchungen</a><button class="fab" id="fab" aria-label="Neue Buchung">+</button><a href="#konten" data-k="konten">Konten</a><a href="#menu" data-k="menu">Mehr</a></nav>
   </div>`;
   $('#addBtn').onclick = $('#fab').onclick = () => V1.editTx(null);
@@ -117,8 +117,16 @@ export function shell() {
   window.onhashchange = route; route();
   app.vault.on(() => { clearTimeout(app._rt); app._rt = setTimeout(() => { if (!document.querySelector('dialog')) route(true); }, 50); });
 }
+function scopeBar() {
+  const el = $('#scopebar'); if (!el) return; const m = app.model;
+  if (!m.hasGmbH) { el.innerHTML = ''; el.hidden = true; return; }
+  el.hidden = false; const sc = m.scope;
+  el.innerHTML = `<div class="seg"><button data-scope="p" class="${sc === 'p' ? 'on' : ''}">Privat</button><button data-scope="g" class="${sc === 'g' ? 'on' : ''}">GmbH</button><button data-scope="all" class="${sc === 'all' ? 'on' : ''}">Gesamt</button></div>`;
+  el.onclick = e => { const s = e.target.dataset.scope; if (s && s !== m.scope) { m.setScope(s); route(true); } };
+}
 export function route(keepScroll) {
   const view = $('#view'); if (!view) return;
+  scopeBar();
   const [k, ...rest] = (location.hash.slice(1) || 'start').split('/');
   if (k === 'menu') { $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === 'menu')); return menu(view); }
   const fn = ROUTES[k] || V1.start;

@@ -25,7 +25,8 @@ export function start(view) {
   view.innerHTML = `
   <section class="hero">
     <div><p class="label">Nettovermögen</p><p class="big">${eur(nw.total, true)}</p>
-      <p class="muted">Geld ${eur(nw.money, true)} · Vermögenswerte ${eur(nw.assets, true)} · Darlehen ${eur(nw.debts, true)}${nw.lent ? ' · verliehen ' + eur(nw.lent, true) : ''}</p></div>
+      <p class="muted">Geld ${eur(nw.money, true)} · Vermögenswerte ${eur(nw.assets, true)} · Darlehen ${eur(nw.debts, true)}${nw.lent ? ' · verliehen ' + eur(nw.lent, true) : ''}</p>
+      ${m.hasGmbH && m.scope === 'all' ? (() => { const g = m.netWorth(today(), 'g').total, pr = r2(nw.total - g); return `<p class="split"><span><b>Privat</b> ${eur(pr, true)}</span><span><b>GmbH</b> ${eur(g, true)}</span></p>`; })() : ''}</div>
     <div class="chart">${line(series)}</div>
   </section>
   ${app.backupNeedsClick ? `<div class="note row between"><span>Backup in deinen Ordner ist fällig.</span><button class="primary" id="bkNow">Jetzt sichern</button></div>` : ''}
@@ -85,6 +86,7 @@ export function buchungen(view) {
     const q = flt.q.trim().toLowerCase(), qn = parseNum(flt.q), acc = +flt.acc;
     let n = 0; const rows = [];
     for (const t of Vt().sortedTx()) {
+      if (!m.txInScope(t)) continue;
       if (flt.from && t.d < flt.from) continue; if (flt.to && t.d > flt.to) continue;
       if (acc && !t.f.some(l => l[0] === acc) && !t.o.some(l => l[0] === acc)) continue;
       if (q && !(t.t.toLowerCase().includes(q) || (t.n || '').toLowerCase().includes(q) || (!isNaN(qn) && qn && Math.abs(txAmount(t) - Math.abs(qn)) < 0.005) || [...t.f, ...t.o].some(l => m.accName(l[0]).toLowerCase().includes(q)))) continue;

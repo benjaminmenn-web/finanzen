@@ -120,6 +120,9 @@ export async function einstellungen(view, [sub]) {
   const fs = await folderState();
   view.innerHTML = `<h1>Einstellungen</h1>
   <section class="card"><h2>Sprache / Language</h2><div class="seg" data-raw><button data-lang="de" class="${lang() === 'de' ? 'on' : ''}">Deutsch</button><button data-lang="en" class="${lang() === 'en' ? 'on' : ''}">English</button></div></section>
+  <section class="card"><h2>Bereiche</h2>${m.hasGmbH
+    ? `<p>Privat und <b>${h(m.meta.entities.find(e => e.id === 'g').name)}</b> werden getrennt geführt. Oben schaltest du zwischen Privat, GmbH und Gesamt um; „Gesamt“ zeigt dein Nettovermögen aus beidem.</p><p class="small muted">Welches Konto zu welchem Bereich gehört, stellst du unter Konten & Kategorien verwalten ein.</p>`
+    : `<p>Die Finanzen deiner GmbH getrennt von den privaten führen – mit gemeinsamem Nettovermögen in der Ansicht „Gesamt“.</p><button class="primary" id="gmbh">GmbH-Bereich einrichten</button>`}</section>
   <section class="card"><h2>Backup</h2>
     <p>Backups sind <b>verschlüsselt</b> – du kannst sie bedenkenlos in OneDrive ablegen. Zum Öffnen brauchst du deine Passphrase (bzw. den Wiederherstellungsschlüssel).</p>
     ${canPickFolder() ? `<p>Automatisch: ${fs.handle ? `Ordner <b>${h(fs.name)}</b>${fs.last ? ', letztes Backup ' + new Date(fs.last).toLocaleString('de-DE') : ', noch kein Backup'}` : '<span class="neg">kein Ordner gewählt</span>'}</p>
@@ -143,6 +146,7 @@ export async function einstellungen(view, [sub]) {
     <p class="small muted">Erneute Übernahme ersetzt alle Buchungen durch den Stand aus MoneyPlan (z. B. solange du beide Programme parallel nutzt). Deine Darlehensangaben, Regeln, KI-Einstellungen und Belege bleiben erhalten.</p>
     <div class="row wrap"><button id="ec">Buchungen als CSV (Excel)</button><button id="ej">Alles als JSON</button></div>
     <p class="small neg">Achtung: CSV/JSON-Exporte sind unverschlüsselt.</p></section>`;
+  $('#gmbh')?.addEventListener('click', () => setupGmbH(view));
   $('#pf')?.addEventListener('click', async () => { try { await pickFolder(); toast('Ordner gewählt'); await runBackup(); einstellungen(view, []); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'err'); } });
   $('#bn')?.addEventListener('click', async () => { await runBackup(); einstellungen(view, []); });
   $('#bi')?.addEventListener('change', async e => { await device.set('backupEveryH', +e.target.value); toast('Gespeichert'); });
@@ -181,6 +185,42 @@ function changePass() {
   };
 }
 
+// ---------- GmbH-Bereich ----------
+function setupGmbH(view) {
+  const m = M();
+  const cand = m.meta.accounts.filter(a => /invest|gmbh/i.test(a.name));
+  const d = modal(`<h2>GmbH-Bereich einrichten</h2><form id="gf">
+    <label>Name der Gesellschaft<input name="name" value="Benjamin Menn Invest GmbH" required></label>
+    <p>Angelegt werden: GmbH-Bankkonto, Beteiligungen (z. B. an der DuraGroup, Wert über „Wert erfassen“), Einnahmen (Dividenden, Zinsen) und Ausgaben (Steuerberatung, Bankgebühren, Steuern, Sonstiges). Weitere Konten kannst du jederzeit ergänzen.</p>
+    ${cand.map(a => `<fieldset><legend>Vorhandenes Konto „${h(a.name)}“ (${eur(m.balance(a.id))})</legend>
+      <label class="check"><input type="radio" name="c${a.id}" value="bank" checked> ist das <b>Bankkonto der GmbH</b> → in den GmbH-Bereich verschieben</label>
+      <label class="check"><input type="radio" name="c${a.id}" value="stake"> ist meine <b>private Beteiligung / Stammeinlage</b> → bleibt privat, wird in „Gesamt“ herausgerechnet</label>
+      <label class="check"><input type="radio" name="c${a.id}" value="keep"> nicht ändern</label></fieldset>`).join('')}
+    <div class="row end"><button class="primary">Einrichten</button></div></form>`, { wide: true });
+  $('#gf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target; const choice = Object.fromEntries(cand.map(a => [a.id, f['c' + a.id].value]));
+    await Vt().saveMeta(meta => {
+      meta.entities = [{ id: 'p', name: 'Privat' }, { id: 'g', name: f.name.value.trim(), short: 'GmbH' }];
+      let cid = Math.max(...meta.cats.map(c => c.id)), aid = Math.max(...meta.accounts.map(a => a.id));
+      const cat = (cls, name) => { const c = { id: ++cid, cls, name, inactive: false, ent: 'g' }; meta.cats.push(c); return c.id; };
+      const acc = (catId, name) => { meta.accounts.push({ id: ++aid, cat: catId, name, inactive: false, ob: 0, ent: 'g' }); return aid; };
+      const cBank = cat(2, 'GmbH Bankkonten'), cBet = cat(5, 'GmbH Beteiligungen'), cInc = cat(1, 'GmbH Einnahmen'), cExp = cat(4, 'GmbH Ausgaben');
+      cat(3, 'GmbH Darlehen');
+      let hasBank = false;
+      for (const a of cand) {
+        const x = meta.accounts.find(y => y.id === a.id);
+        if (choice[a.id] === 'bank') { x.ent = 'g'; x.cat = cBank; hasBank = true; }
+        if (choice[a.id] === 'stake') { x.elim = true; }
+      }
+      if (!hasBank) acc(cBank, 'GmbH Bankkonto');
+      acc(cBet, 'Beteiligung DuraGroup');
+      acc(cInc, 'Dividenden'); acc(cInc, 'Zinserträge GmbH');
+      for (const n of ['Steuerberatung GmbH', 'Bankgebühren GmbH', 'Steuern GmbH (KSt/GewSt)', 'Sonstige Kosten GmbH']) acc(cExp, n);
+    });
+    d.close(); toast('GmbH-Bereich eingerichtet'); M().setScope('g'); location.hash = '#konten';
+  };
+}
+
 // ---------- Konten & Kategorien ----------
 function kontenVerwalten(view) {
   const m = M();
@@ -188,7 +228,7 @@ function kontenVerwalten(view) {
   view.innerHTML = `<p><a href="#einstellungen">← Einstellungen</a></p><div class="row between"><h1>Konten & Kategorien</h1><div class="row"><button id="nk">+ Kategorie</button><button class="primary" id="na">+ Konto</button></div></div>
   <label class="check"><input type="checkbox" id="si"> inaktive Konten zeigen</label>
   ${cats.map(c => `<section class="card"><div class="row between"><h2>${h(c.name)} <span class="small muted">${h(m.meta.classes.find(x => x.id === c.cls)?.name)}</span></h2><button class="link" data-ec="${c.id}">umbenennen</button></div>
-    <table class="list">${m.meta.accounts.filter(a => a.cat === c.id).sort((a, b) => a.name.localeCompare(b.name, 'de')).map(a => `<tr class="${a.inactive ? 'inact' : ''}"><td>${h(a.name)}${a.inactive ? ' <span class="tag">inaktiv</span>' : ''}</td><td class="num">${eur(m.balance(a.id))}</td><td><button class="link" data-ea="${a.id}">bearbeiten</button></td></tr>`).join('')}</table></section>`).join('')}`;
+    <table class="list">${m.meta.accounts.filter(a => a.cat === c.id).sort((a, b) => a.name.localeCompare(b.name, 'de')).map(a => `<tr class="${a.inactive ? 'inact' : ''}"><td>${h(a.name)}${a.inactive ? ' <span class="tag">inaktiv</span>' : ''}${m.hasGmbH && m.ent(a.id) === 'g' ? ' <span class="tag">GmbH</span>' : ''}${a.elim ? ' <span class="tag">in Gesamt herausgerechnet</span>' : ''}</td><td class="num">${eur(m.balance(a.id))}</td><td><button class="link" data-ea="${a.id}">bearbeiten</button></td></tr>`).join('')}</table></section>`).join('')}`;
   const tog = () => view.classList.toggle('showinact', $('#si').checked); $('#si').onchange = tog; tog();
   $('#na').onclick = () => editAccount(null);
   $('#nk').onclick = () => editCat(null);
@@ -196,16 +236,19 @@ function kontenVerwalten(view) {
 }
 function editAccount(a) {
   const m = M(), isNew = !a;
-  a = a || { id: null, cat: null, name: '', inactive: false, ob: 0, obDate: today(), iban: '' };
+  a = a || { id: null, cat: null, name: '', inactive: false, ob: 0, obDate: today(), iban: '', ent: m.scope === 'g' ? 'g' : 'p' };
   const catOpts = [...m.meta.cats].sort((x, y) => x.cls - y.cls).map(c => `<option value="${c.id}"${c.id === a.cat ? ' selected' : ''}>${h(m.meta.classes.find(x => x.id === c.cls)?.name)} · ${h(c.name)}</option>`).join('');
   const d = modal(`<h2>${isNew ? 'Neues Konto' : h(a.name)}</h2><form id="af">
     <div class="g2"><label>Name<input name="name" value="${h(a.name)}" required></label><label>Kategorie<select name="cat" required><option value="">—</option>${catOpts}</select></label></div>
     <div class="g3"><label>Anfangssaldo<input name="ob" inputmode="decimal" value="${num2(a.ob || 0)}"></label><label>am<input type="date" name="obDate" value="${a.obDate || ''}"></label><label>IBAN<input name="iban" value="${h(a.iban || '')}"></label></div>
+    ${m.hasGmbH ? `<div class="g2"><label>Bereich<select name="ent"><option value="p"${m.ent(a.id ?? -1) !== 'g' && a.ent !== 'g' ? ' selected' : ''}>Privat</option><option value="g"${a.ent === 'g' || (a.id && m.ent(a.id) === 'g') ? ' selected' : ''}>${h(m.meta.entities.find(e => e.id === 'g').name)}</option></select></label>
+    <label class="check"><input type="checkbox" name="elim" ${a.elim ? 'checked' : ''}> in „Gesamt“ herausrechnen (Beteiligung an der eigenen GmbH)</label></div>` : ''}
     <label class="check"><input type="checkbox" name="inactive" ${a.inactive ? 'checked' : ''}> inaktiv (ausblenden)</label>
     <div class="row end"><button class="primary">Speichern</button></div></form>`, { wide: true });
   $('#af', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     const v = { name: f.name.value.trim(), cat: +f.cat.value, ob: parseNum(f.ob.value) || 0, obDate: f.obDate.value || null, iban: f.iban.value.replace(/\s/g, ''), inactive: f.inactive.checked };
+    if (f.ent) { v.ent = f.ent.value; v.elim = f.elim.checked; }
     if (!v.cat) return toast('Kategorie wählen', 'err');
     await Vt().saveMeta(meta => { const x = meta.accounts.find(y => y.id === a.id); if (x) Object.assign(x, v, { inactiveDate: v.inactive ? (x.inactiveDate || today()) : null }); else meta.accounts.push({ ...v, id: Math.max(0, ...meta.accounts.map(y => y.id)) + 1 }); });
     d.close(); toast('Gespeichert');

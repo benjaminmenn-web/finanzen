@@ -13,6 +13,17 @@ export class Model {
   invalidate() { this._c = {}; }
   get meta() { return this.v.meta; }
   memo(k, fn) { return k in this._c ? this._c[k] : (this._c[k] = fn()); }
+  setScope(s) { try { localStorage.setItem('scope', s); } catch {} this.invalidate(); }
+
+  // ---------- Bereiche (Privat / GmbH) ----------
+  // scope: 'p' privat, 'g' GmbH, 'all' gesamt. In „Gesamt“ werden Konten mit elim=true (z. B. die private
+  // Beteiligung an der eigenen GmbH) aus dem Vermögen herausgerechnet, weil das GmbH-Vermögen selbst enthalten ist.
+  get hasGmbH() { return (this.meta.entities || []).some(e => e.id === 'g'); }
+  get scope() { if (!this.hasGmbH) return 'all'; try { return localStorage.getItem('scope') || 'p'; } catch { return 'p'; } }
+  ent(id) { const a = this.acc(id); return a?.ent || this.catMap().get(a?.cat)?.ent || 'p'; }
+  inScope(id) { const s = this.scope; return s === 'all' || this.ent(id) === s; }
+  counts(id) { return this.inScope(id) && !(this.scope === 'all' && this.hasGmbH && this.acc(id)?.elim); }
+  txInScope(t) { return this.scope === 'all' || t.f.some(l => this.inScope(l[0])) || t.o.some(l => this.inScope(l[0])); }
 
   // ---------- Stammdaten ----------
   accMap() { return this.memo('accMap', () => new Map(this.meta.accounts.map(a => [a.id, a]))); }
@@ -25,7 +36,7 @@ export class Model {
   isIncome(id) { return this.clsOf(id) === 1; }
   isLoan(id) { return this.clsOf(id) === 3; }
   accountsOf(cls, includeInactive = false) {
-    return this.meta.accounts.filter(a => this.catMap().get(a.cat)?.cls === cls && (includeInactive || !a.inactive))
+    return this.meta.accounts.filter(a => this.catMap().get(a.cat)?.cls === cls && (includeInactive || !a.inactive) && this.inScope(a.id))
       .sort((a, b) => a.name.localeCompare(b.name, 'de'));
   }
   activeAccounts() { return this.meta.accounts.filter(a => !a.inactive).sort((a, b) => a.name.localeCompare(b.name, 'de')); }
@@ -73,10 +84,11 @@ export class Model {
     const v = a?.values.filter(x => x.d <= asOf).at(-1);
     return v ? v.amt : this.balance(acc);
   }
-  netWorth(asOf = today()) {
+  netWorth(asOf = today(), only = null) {
     let money = 0, debts = 0, lent = 0, assets = 0;
     const bal = id => asOf === today() ? this.balance(id) : this.balance(id, asOf);
     for (const a of this.meta.accounts) {
+      if (only ? (this.ent(a.id) !== only) : !this.counts(a.id)) continue;
       const cls = this.clsOf(a.id);
       if (cls === 2) money += bal(a.id);
       else if (cls === 3) { const b = bal(a.id); if (b < 0) debts += b; else lent += b; }
@@ -89,6 +101,7 @@ export class Model {
   monthSummary(mon) {
     let inc = 0, exp = 0;
     for (const [a, mm] of this.flows()) {
+      if (!this.inScope(a)) continue;
       const x = mm.get(mon); if (!x) continue;
       const cls = this.clsOf(a);
       if (cls === 1) inc -= x; else if (cls === 4) exp += x;
@@ -100,7 +113,7 @@ export class Model {
   spendBy(cls, fromMon, toMon) {
     const out = [];
     for (const a of this.meta.accounts) {
-      if (this.clsOf(a.id) !== cls) continue;
+      if (this.clsOf(a.id) !== cls || !this.inScope(a.id)) continue;
       const mm = this.flows().get(a.id); if (!mm) continue;
       let s = 0; for (const [mon, x] of mm) if (mon >= fromMon && mon <= toMon) s += x;
       if (cls === 1) s = -s;
@@ -133,7 +146,7 @@ export class Model {
 
   // ---------- Projekte ----------
   projectRows() {
-    return this.meta.projects.map(p => {
+    return this.meta.projects.filter(p => this.inScope(p.acc)).map(p => {
       const spent = r2(this.balance(p.acc) - (this.acc(p.acc)?.ob || 0));
       const funded = r2(p.funds.reduce((s, f) => s + f.amt, 0));
       return { p, spent, funded, left: r2(funded - spent) };
@@ -141,7 +154,7 @@ export class Model {
   }
 
   // ---------- Daueraufträge ----------
-  dueRecurring(until = today()) { return this.meta.recur.filter(r => !r.paused && r.next && r.next <= until).sort((a, b) => a.next < b.next ? -1 : 1); }
+  dueRecurring(until = today()) { return this.meta.recur.filter(r => !r.paused && r.next && r.next <= until && (this.inScope(r.from) || this.inScope(r.to))).sort((a, b) => a.next < b.next ? -1 : 1); }
   nextDate(r, d = r.next) {
     const n = r.every || 1;
     if (r.period === 'Woche') return addDays(d, 7 * n);
@@ -184,7 +197,7 @@ export class Model {
 
   // Spenden je Jahr (Kategorie „Spenden & Geschenke“ bzw. gift-Kategorie)
   giftsByYear() {
-    const giftAcc = new Set(this.meta.accounts.filter(a => this.catMap().get(a.cat)?.gift).map(a => a.id));
+    const giftAcc = new Set(this.meta.accounts.filter(a => this.catMap().get(a.cat)?.gift && this.inScope(a.id)).map(a => a.id));
     const out = new Map();
     for (const [a, mm] of this.flows()) if (giftAcc.has(a)) for (const [mon, x] of mm) { const y = mon.slice(0, 4); out.set(y, r2((out.get(y) || 0) + x)); }
     return [...out].sort((a, b) => b[0].localeCompare(a[0]));

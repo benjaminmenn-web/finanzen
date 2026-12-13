@@ -121,6 +121,11 @@ const D = {
   'E-Mail noch nicht bestätigt – bitte den Link in der Bestätigungsmail anklicken.': 'Email not confirmed yet – please click the link in the confirmation email.',
   'Fast geschafft: Bitte den Link in der Bestätigungsmail anklicken und dann hier anmelden.': 'Almost done: please click the link in the confirmation email, then sign in here.',
   'Sprache / Language': 'Sprache / Language', 'Projekte (Ausgaben gesamt)': 'Projects (total spent)', 'Ausgaben nach Konto': 'Expenses by account', 'Einnahmen nach Konto': 'Income by account', 'nur dieses Gerät': 'this device only',
+  'Privat': 'Private', 'Gesamt': 'Combined', 'Bereiche': 'Areas', 'Bereich': 'Area', 'GmbH-Bereich einrichten': 'Set up company (GmbH) area', 'Einrichten': 'Set up', 'Name der Gesellschaft': 'Company name',
+  'Die Finanzen deiner GmbH getrennt von den privaten führen – mit gemeinsamem Nettovermögen in der Ansicht „Gesamt“.': 'Keep your company’s finances separate from your private ones – with a combined net worth in the “Combined” view.',
+  'GmbH-Bereich eingerichtet': 'Company area set up', 'in „Gesamt“ herausrechnen (Beteiligung an der eigenen GmbH)': 'exclude in “Combined” (stake in own company)', 'in Gesamt herausgerechnet': 'excluded in Combined',
+  'GmbH Bankkonten': 'Company bank accounts', 'GmbH Beteiligungen': 'Company shareholdings', 'GmbH Einnahmen': 'Company income', 'GmbH Ausgaben': 'Company expenses', 'GmbH Darlehen': 'Company loans',
+  'Dividenden': 'Dividends', 'Zinserträge GmbH': 'Company interest income', 'Steuerberatung GmbH': 'Company tax advice', 'Bankgebühren GmbH': 'Company bank charges', 'Steuern GmbH (KSt/GewSt)': 'Company taxes (CIT/trade tax)', 'Sonstige Kosten GmbH': 'Other company costs', 'Beteiligung DuraGroup': 'Shareholding DuraGroup', 'GmbH Bankkonto': 'Company bank account',
   'Anfangssaldo': 'Opening balance', 'IBAN': 'IBAN', 'inaktiv (ausblenden)': 'inactive (hide)', 'Kategorie wählen': 'Select category', 'Neue Kategorie': 'New category', 'Kategorie umbenennen': 'Rename category'
 };
 const P = [ // Muster für Texte mit Zahlen/Namen
@@ -144,6 +149,7 @@ const P = [ // Muster für Texte mit Zahlen/Namen
   [/^Ausgaben · Ø Saldo (.+) \/ Monat$/, 'Expenses · avg balance $1 / month'],
   [/^(\d+) fällige buchen$/, 'Book $1 due'], [/^\)\. Beim Öffnen der App am PC wird automatisch gesichert, wenn das letzte Backup älter als das Intervall ist\. Die letzten (\d+) Backups bleiben erhalten\.$/, '). When the app is opened on a PC it backs up automatically if the last backup is older than the interval. The latest $1 backups are kept.'],
   [/^(Ausgaben|Einnahmen) (\d{4})$/, (m, a, y) => (a === 'Ausgaben' ? 'Expenses ' : 'Income ') + y],
+  [/^Vorhandenes Konto „(.+)“ \((.+)\)$/, 'Existing account “$1” ($2)'],
   [/^Budget: (.+)$/, 'Budget: $1'], [/^Gilt ab (.+?)\.(.*)$/, (m, a, b) => `Applies from ${a}.${b.replace(/Ø (\d) Monate/g, 'avg $1 months').replace(/Ø 12 Monate/g, 'avg 12 months').replace('Ø bisher', 'avg so far').replace('/ Monat', '/ month')}`],
   [/^Monatsbudget ab (.+)$/, 'Monthly budget from $1'], [/^(.+) \((\d+) Mon\.\)$/, '$1 ($2 mo.)'], [/^Zins (.+) · Tilgung (.+)$/, 'Interest $1 · repayment $2'],
   [/^von (.+) · Rest (.+)$/, 'of $1 · remaining $2'], [/^Budget (.+)$/, 'Budget $1'],
