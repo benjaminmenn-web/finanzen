@@ -7,6 +7,7 @@ rmSync(out, { recursive: true, force: true });
 cpSync('public', out, { recursive: true });
 if (keepCfg) writeFileSync(out + '/config.js', keepCfg); // eigene Zugangsdaten nicht überschreiben
 await esbuild.build({ entryPoints: { app: 'src/app.js' }, bundle: true, splitting: true, format: 'esm', outdir: out, minify: true, target: ['es2022'], chunkNames: 'chunk-[hash]', legalComments: 'none', alias: { stream: 'stream-browserify' }, inject: ['tools/shims.js'], define: { global: 'globalThis' } });
+cpSync('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', out + '/pdf.worker.min.mjs');
 const id = Date.now().toString(36);
 writeFileSync(out + '/sw.js', readFileSync(out + '/sw.js', 'utf8').replace('__BUILD__', id));
 writeFileSync(out + '/.nojekyll', '');
