@@ -42,3 +42,14 @@ Umsätze:
 ${items}` }], 3000);
   return res.r || [];
 }
+
+// Ordnet unbekannte Artikelnamen Ausgabenkonten zu (nur die Artikelnamen werden gesendet)
+export async function classifyItems(settings, names, accounts) {
+  const list = accounts.map(a => `${a.id}: ${a.name}`).join('\n');
+  const res = await call(settings, [{ type: 'text', text: `Ordne jeden Artikel von einem deutschen Kassenbon einem Ausgabenkonto zu. Antworte NUR mit JSON {"r":[{"i":Index,"acc":Konto-ID}]}.
+Konten:
+${list}
+Artikel:
+${names.map((n, i) => i + '|' + n).join('\n')}` }], 2000);
+  const out = {}; for (const x of res.r || []) if (names[x.i] != null) out[names[x.i]] = +x.acc; return out;
+}

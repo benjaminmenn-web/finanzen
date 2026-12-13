@@ -112,7 +112,7 @@ export class Model {
   // ---------- Budgets ----------
   budgetFor(acc, mon = ym(today())) {
     const first = mon + '-01';
-    const rows = this.meta.budgets.filter(b => b.acc === acc && b.from <= addMonths(first, 1) && (!b.to || b.to > first));
+    const rows = this.meta.budgets.filter(b => b.acc === acc && b.from < addMonths(first, 1) && (!b.to || b.to > first));
     return rows.length ? rows.sort((a, b) => a.from < b.from ? -1 : 1).at(-1).amt : 0;
   }
   budgetRows(mon = ym(today())) {

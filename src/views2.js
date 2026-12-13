@@ -6,6 +6,8 @@ import { newId } from './vault.js';
 import { loanInfo } from './loans.js';
 import { readStatement, propose, toTx } from './bankimport.js';
 import { categorize, readReceipt } from './ai.js';
+import { analyzeFile, findMatch, splitFromItems, itemKey } from './receipts.js';
+import { classifyItems } from './ai.js';
 import { editTx, txTable, bindTxRows, bookRecurring, openDoc, REFS } from './views1.js';
 
 const M = () => app.model, Vt = () => app.vault;
@@ -75,33 +77,71 @@ function drawImport() {
     await Vt().saveTx(ups);
     const newRules = neu.filter(r => r.rule).map(r => ({ id: newId('rule'), q: (r.payee || r.purpose).slice(0, 40), acc: r.contra, text: r.text, sign: Math.sign(r.amt) }));
     if (newRules.length) await Vt().saveMeta(meta => { meta.rules = [...(meta.rules || []), ...newRules]; });
-    toast(`${ups.length} Umsätze übernommen`); const acc = imp.acc; imp = null; location.hash = '#konto/' + acc;
+    const mi = await matchInbox();
+    toast(`${ups.length} Umsätze übernommen` + (mi ? `, ${mi} Beleg(e) zugeordnet` : '')); const acc = imp.acc; imp = null; location.hash = '#konto/' + acc;
   };
 }
 
 // ---------- Budgets ----------
-let bMon = null;
+// Budgets sind Monatsbudgets (wie in MoneyPlan). Jahresansicht: Jahresbudget = Summe der 12 Monatsbudgets,
+// „Verfügbar“ = Jahresbudget − Ausgaben im Jahr (entspricht MoneyPlans „Available“).
+let bMon = null, bMode = 'monat';
 export function budgets(view) {
   const m = M(); bMon = bMon || ym(today());
+  const head = `<div class="row between wrap"><h1>Budgets</h1><div class="row"><div class="seg"><button data-mode="monat" class="${bMode === 'monat' ? 'on' : ''}">Monat</button><button data-mode="jahr" class="${bMode === 'jahr' ? 'on' : ''}">Jahr</button></div>
+    <button id="pm">‹</button><b>${bMode === 'jahr' ? bMon.slice(0, 4) : monDE(bMon, true)}</b><button id="nm">›</button></div></div>`;
+  if (bMode === 'jahr') return budgetYear(view, head);
   const rows = m.budgetRows(bMon);
   const tb = r2(rows.reduce((s, r) => s + r.budget, 0)), ts = r2(rows.reduce((s, r) => s + r.spent, 0));
   const byCat = new Map(); for (const r of rows) { const c = r.cat?.name || ''; if (!byCat.has(c)) byCat.set(c, []); byCat.get(c).push(r); }
-  view.innerHTML = `<div class="row between wrap"><h1>Budgets</h1><div class="row"><button id="pm">‹</button><b>${monDE(bMon, true)}</b><button id="nm">›</button></div></div>
-  <div class="kpis card"><div><p class="label">Budget</p><p class="mid">${eur(tb, true)}</p></div><div><p class="label">Ausgegeben</p><p class="mid ${ts > tb ? 'neg' : ''}">${eur(ts, true)}</p></div><div><p class="label">Verfügbar</p><p class="mid ${cls(tb - ts)}">${eur(tb - ts, true)}</p></div></div>
-  <p class="small muted">Klick auf einen Budgetbetrag zum Ändern (gilt ab diesem Monat). „Jahr“ = Budget seit Januar minus Ausgaben seit Januar.</p>
-  ${[...byCat].map(([c, rs]) => `<section class="card"><h2>${h(c)}</h2><table class="tx stack bud"><thead><tr><th>Konto</th><th class="num">Budget</th><th class="num">Ausgegeben</th><th>Verbrauch</th><th class="num">Ø 3 M</th><th class="num">Ø 12 M</th><th class="num">Jahr</th></tr></thead><tbody>
+  view.innerHTML = `${head}
+  <div class="kpis card"><div><p class="label">Budget Monat</p><p class="mid">${eur(tb, true)}</p></div><div><p class="label">Ausgegeben</p><p class="mid ${ts > tb ? 'neg' : ''}">${eur(ts, true)}</p></div><div><p class="label">Verfügbar</p><p class="mid ${cls(tb - ts)}">${eur(tb - ts, true)}</p></div></div>
+  <p class="small muted">Beträge sind Monatsbudgets. Klick auf einen Budgetbetrag zum Ändern (gilt ab diesem Monat). „Jahr bis heute“ = Budget seit Januar minus Ausgaben seit Januar.</p>
+  ${[...byCat].map(([c, rs]) => `<section class="card"><h2>${h(c)}</h2><table class="tx stack bud"><thead><tr><th>Konto</th><th class="num">Budget</th><th class="num">Ausgegeben</th><th>Verbrauch</th><th class="num">Ø 3 M</th><th class="num">Ø 12 M</th><th class="num">Jahr bis heute</th></tr></thead><tbody>
   ${rs.map(r => { const p = r.budget ? Math.min(150, r.spent / r.budget * 100) : (r.spent ? 150 : 0); return `<tr><td><a href="#konto/${r.acc.id}">${h(r.acc.name)}</a></td><td class="num"><button class="link" data-b="${r.acc.id}">${r.budget ? eur(r.budget) : '—'}</button></td><td class="num">${eur(r.spent)}</td>
     <td><span class="meter"><i class="${p > 100 ? 'neg' : p > 85 ? 'warn' : ''}" style="width:${Math.min(100, p)}%"></i></span></td><td class="num">${eur(r.avg3)}</td><td class="num">${eur(r.avg12)}</td><td class="num ${cls(r.ytdLeft)}">${eur(r.ytdLeft)}</td></tr>`; }).join('')}
   </tbody></table></section>`).join('')}`;
-  $('#pm').onclick = () => { bMon = ym(addMonths(bMon + '-01', -1)); budgets(view); };
-  $('#nm').onclick = () => { bMon = ym(addMonths(bMon + '-01', 1)); budgets(view); };
+  bindBudget(view, rows);
+}
+function budgetYear(view, head) {
+  const m = M(), y = bMon.slice(0, 4), t = today(), curY = t.slice(0, 4);
+  const months = Array.from({ length: 12 }, (_, i) => y + '-' + String(i + 1).padStart(2, '0'));
+  const elapsed = y < curY ? 12 : y > curY ? 0 : +t.slice(5, 7) - 1 + (+t.slice(8, 10)) / new Date(+y, +t.slice(5, 7), 0).getDate();
+  const rows = [];
+  for (const a of m.accountsOf(4)) {
+    const bud = months.map(mo => m.budgetFor(a.id, mo)), sp = months.map(mo => m.monthFlow(a.id, mo));
+    const B = r2(bud.reduce((s, x) => s + x, 0)), S = r2(sp.reduce((s, x) => s + x, 0));
+    if (!B && !S) continue;
+    const soll = r2(months.reduce((s, mo, i) => s + bud[i] * Math.max(0, Math.min(1, elapsed - i)), 0));
+    const fc = elapsed > 0.5 ? r2(S / elapsed * 12) : null;
+    rows.push({ acc: a, cat: m.catMap().get(a.cat), B, S, left: r2(B - S), soll, fc, monthly: m.budgetFor(a.id, y === curY ? ym(t) : months[11]), sp });
+  }
+  const TB = r2(rows.reduce((s, r) => s + r.B, 0)), TS = r2(rows.reduce((s, r) => s + r.S, 0)), TF = r2(rows.reduce((s, r) => s + (r.fc || 0), 0));
+  const byCat = new Map(); for (const r of rows) { const c = r.cat?.name || ''; if (!byCat.has(c)) byCat.set(c, []); byCat.get(c).push(r); }
+  view.innerHTML = `${head}
+  <div class="kpis card"><div><p class="label">Jahresbudget</p><p class="mid">${eur(TB, true)}</p></div><div><p class="label">Ausgegeben ${y}</p><p class="mid">${eur(TS, true)}</p></div><div><p class="label">Verfügbar im Jahr</p><p class="mid ${cls(TB - TS)}">${eur(TB - TS, true)}</p></div>${y === curY ? `<div><p class="label">Hochrechnung Jahresende</p><p class="mid ${TF > TB ? 'neg' : ''}">${eur(TF, true)}</p></div>` : ''}</div>
+  <p class="small muted">Jahresbudget = Summe der Monatsbudgets (normalerweise 12 × Monatsbudget). „Verfügbar“ = Jahresbudget minus Ausgaben im Jahr – wie „Available“ in MoneyPlan. „Soll bis heute“ = anteiliges Budget bis heute; liegt „Ausgegeben“ darüber, bist du über Plan. Klick auf das Monatsbudget zum Ändern.</p>
+  ${[...byCat].map(([c, rs]) => `<section class="card"><h2>${h(c)}</h2><table class="tx stack bud"><thead><tr><th>Konto</th><th class="num">Monat</th><th class="num">Jahresbudget</th><th class="num">Soll bis heute</th><th class="num">Ausgegeben</th><th>Verbrauch</th><th class="num">Verfügbar</th>${y === curY ? '<th class="num">Hochrechnung</th>' : ''}</tr></thead><tbody>
+  ${rs.map(r => { const p = r.B ? Math.min(150, r.S / r.B * 100) : (r.S ? 150 : 0), over = r.S > r.soll + 0.005; return `<tr><td><a href="#konto/${r.acc.id}">${h(r.acc.name)}</a></td><td class="num"><button class="link" data-b="${r.acc.id}">${r.monthly ? eur(r.monthly) : '—'}</button></td><td class="num">${eur(r.B)}</td><td class="num">${eur(r.soll)}</td><td class="num ${over ? 'neg' : ''}">${eur(r.S)}</td>
+    <td><span class="meter"><i class="${p > 100 ? 'neg' : over ? 'warn' : ''}" style="width:${Math.min(100, p)}%"></i></span></td><td class="num ${cls(r.left)}">${eur(r.left)}</td>${y === curY ? `<td class="num ${r.fc > r.B ? 'neg' : ''}">${r.fc != null ? eur(r.fc) : '–'}</td>` : ''}</tr>`; }).join('')}
+  </tbody></table></section>`).join('')}`;
+  bindBudget(view, rows.map(r => ({ acc: r.acc, budget: r.monthly, avg3: null, avg6: null, avg12: r2(r.S / Math.max(1, elapsed)) })));
+}
+function bindBudget(view, rows) {
+  $('#pm').onclick = () => { bMon = ym(addMonths(bMon + '-01', bMode === 'jahr' ? -12 : -1)); budgets(view); };
+  $('#nm').onclick = () => { bMon = ym(addMonths(bMon + '-01', bMode === 'jahr' ? 12 : 1)); budgets(view); };
   view.onclick = e => {
+    if (e.target.dataset.mode) { bMode = e.target.dataset.mode; budgets(view); return; }
     const id = +e.target.dataset.b; if (!id) return;
     const r = rows.find(x => x.acc.id === id);
-    const d = modal(`<h2>Budget: ${h(r.acc.name)}</h2><form id="bf"><label>Monatsbudget ab ${monDE(bMon, true)}<input name="v" inputmode="decimal" value="${num2(r.budget)}"></label>
-      <p class="small muted">Ø 3 Monate ${eur(r.avg3)} · Ø 6 Monate ${eur(r.avg6)} · Ø 12 Monate ${eur(r.avg12)}</p><div class="row end"><button class="primary">Speichern</button></div></form>`);
-    $('#bf', d).onsubmit = async ev => {
-      ev.preventDefault(); const v = parseNum(ev.target.v.value); const from = bMon + '-01';
+    const fromMon = bMode === 'jahr' ? (bMon.slice(0, 4) === today().slice(0, 4) ? ym(today()) : bMon.slice(0, 4) + '-01') : bMon;
+    const d = modal(`<h2>Budget: ${h(r.acc.name)}</h2><form id="bf"><div class="g2"><label>Monatsbudget<input name="v" inputmode="decimal" value="${num2(r.budget)}"></label><label>entspricht im Jahr<input name="y" inputmode="decimal" value="${num2(r.budget * 12)}"></label></div>
+      <p class="small muted">Gilt ab ${monDE(fromMon, true)}.${r.avg3 != null ? ` Ø 3 Monate ${eur(r.avg3)} · Ø 6 Monate ${eur(r.avg6)} · Ø 12 Monate ${eur(r.avg12)}` : ` Ø bisher ${eur(r.avg12)} / Monat`}</p><div class="row end"><button class="primary">Speichern</button></div></form>`);
+    const f = $('#bf', d);
+    f.v.oninput = () => { f.y.value = num2(r2(parseNum(f.v.value) * 12)); };
+    f.y.oninput = () => { f.v.value = num2(r2(parseNum(f.y.value) / 12)); };
+    f.onsubmit = async ev => {
+      ev.preventDefault(); const v = parseNum(f.v.value); const from = fromMon + '-01';
       await Vt().saveMeta(meta => {
         for (const b of meta.budgets) if (b.acc === id && !b.to) b.to = from;
         meta.budgets = meta.budgets.filter(b => !(b.acc === id && b.from >= from));
@@ -292,23 +332,76 @@ export function auswertung(view) {
   $('#af').onchange = e => { const f = e.currentTarget; aSel = { cls: +f.cls.value, from: f.from.value, to: f.to.value }; auswertung(view); };
 }
 
+// ---------- Belege: einlesen, auslesen, zuordnen ----------
+// Unbekannte Artikel lernen: per KI (falls Schlüssel hinterlegt) in die gelernte Zuordnung übernehmen
+export async function classifyUnknownItems(items) {
+  const m = M(), s = m.meta.settings; if (!s.aiKey || s.aiItems === false || !items?.length) return;
+  const map = m.meta.itemMap || {};
+  const names = [...new Set(items.map(i => i.name))].filter(n => !map[itemKey(n)]);
+  if (!names.length) return;
+  try {
+    const res = await classifyItems(s, names, m.accountsOf(4));
+    await Vt().saveMeta(meta => { meta.itemMap = meta.itemMap || {}; for (const [n, a] of Object.entries(res)) if (meta.accounts.some(x => x.id === a)) meta.itemMap[itemKey(n)] = a; });
+  } catch (e) { console.warn('KI-Zuordnung', e); }
+}
+// Beleg an Buchung hängen; mit Positionen die Gegenseite (Ausgabenkonten) passend aufteilen
+function attach(tx, file, info) {
+  const m = M(), t = structuredClone(tx); t.docs = [...(t.docs || []), file];
+  if (info?.items?.length) {
+    const side = t.f.some(l => m.isMoney(l[0])) ? 'o' : t.o.some(l => m.isMoney(l[0])) ? 'f' : null;
+    if (side && side === 'o') {
+      const fallback = t.o.find(l => !m.isMoney(l[0]))?.[0] || t.o[0][0];
+      const { legs } = splitFromItems(m, info.items, txAmount(t), fallback);
+      if (legs.length > 1 || legs[0][0] !== fallback) { t.o = legs; t.n = [t.n, 'Aufteilung aus Beleg'].filter(Boolean).join(' · '); }
+      t.items = info.items.map(i => [i.name, i.amt]);
+    }
+  }
+  return t;
+}
+// Liest Dateien ein (verschlüsselt), erkennt Betrag/Datum/Händler/Positionen und hängt sie an eine eindeutig passende Buchung.
+export async function importReceipts(files) {
+  const m = M(); let matched = 0; const inbox = [];
+  for (const f of files) {
+    const info = await analyzeFile(f);
+    if (info?.items?.length) await classifyUnknownItems(info.items);
+    const stored = await Vt().putFile(f);
+    const hit = info && findMatch(m, info);
+    if (hit) { await Vt().saveTx([attach(hit, stored, info)]); matched++; }
+    else inbox.push({ id: newId('i'), file: stored, ai: info ? { date: info.date, total: info.total, merchant: info.merchant, src: info.source, items: info.items } : null });
+  }
+  if (inbox.length) await Vt().saveMeta(meta => { meta.inbox = [...(meta.inbox || []), ...inbox]; });
+  return { matched, open: inbox.length };
+}
+// Offene Belege im Eingang erneut zuordnen (z. B. nach einem Kontoauszug-Import)
+export async function matchInbox() {
+  const m = M(); const inbox = m.meta.inbox || []; const done = [];
+  for (const it of inbox) {
+    const hit = it.ai && findMatch(m, it.ai);
+    if (hit && !done.some(d => d.tx === hit.id)) done.push({ id: it.id, tx: hit.id, file: it.file });
+  }
+  if (!done.length) return 0;
+  await Vt().saveTx(done.map(d => attach(Vt().tx.get(d.tx), d.file, inbox.find(x => x.id === d.id).ai)));
+  await Vt().saveMeta(meta => { meta.inbox = (meta.inbox || []).filter(x => !done.some(d => d.id === x.id)); });
+  return done.length;
+}
+
 // ---------- Belege ----------
 export function belege(view) {
   const m = M();
   const withDocs = Vt().sortedTx().filter(t => t.docs?.length).slice(0, 200);
   const inbox = m.meta.inbox || [];
   view.innerHTML = `<h1>Belege</h1>
-  <section class="card"><h2>Eingang</h2><p>Belege hier sammeln (Fotos, PDFs). Sie werden verschlüsselt gespeichert. Danach einer Buchung zuordnen oder daraus eine neue Buchung machen.</p>
+  <section class="card"><h2>Eingang</h2><p>Belege hier sammeln (PDF aus Händler-Apps, Fotos von Kassenbons). Am Handy geht es auch direkt aus der Händler-App: <b>Teilen → Finanzen</b>. Die App liest Betrag und Datum aus und hängt den Beleg automatisch an die passende Buchung. Was noch nicht passt, wartet hier – zum Beispiel bis der Kontoauszug importiert ist.</p>
     <label class="btn primary">Belege hinzufügen<input type="file" id="bf" accept="image/*,application/pdf" multiple hidden></label>
     <div id="inb">${inbox.length ? `<table class="tx stack"><thead><tr><th>Beleg</th><th>Erkannt</th><th></th></tr></thead><tbody>${inbox.map((x, i) => `<tr><td><a href="#" data-open="${i}">${h(x.file.name)}</a><div class="small muted">${dDE(x.file.at.slice(0, 10))}</div></td>
-      <td>${x.ai ? `${dDE(x.ai.date)} · ${h(x.ai.merchant || '')} · ${eur(x.ai.total)}` : '<span class="muted">–</span>'}</td>
+      <td>${x.ai && x.ai.total ? `${dDE(x.ai.date)} · ${h(x.ai.merchant || '')} · ${eur(x.ai.total)}` : '<span class="muted">nicht erkannt</span>'}</td>
       <td class="row wrap">${m.meta.settings.aiKey ? `<button class="link" data-ai="${i}">KI lesen</button>` : ''}<button class="link" data-match="${i}">zuordnen</button><button class="link" data-new="${i}">neue Buchung</button><button class="link" data-rm="${i}">×</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Leer.</p>'}</div></section>
   <h2>Buchungen mit Beleg</h2><div id="bl">${txTable(withDocs)}</div>`;
   bindTxRows($('#bl'));
   $('#bf').onchange = async e => {
     const files = [...e.target.files]; if (!files.length) return;
-    const saved = []; for (const f of files) saved.push({ id: newId('i'), file: await Vt().putFile(f) });
-    await Vt().saveMeta(meta => { meta.inbox = [...(meta.inbox || []), ...saved]; }); toast(saved.length + ' Beleg(e) gespeichert');
+    const r = await importReceipts(files);
+    toast(`${files.length} Beleg(e) gespeichert` + (r.matched ? `, ${r.matched} automatisch zugeordnet` : '') + (r.open ? `, ${r.open} im Eingang` : ''));
   };
   view.onclick = async e => {
     const d = e.target.dataset; const it = inbox[+(d.open ?? d.ai ?? d.match ?? d.new ?? d.rm)];
@@ -317,7 +410,7 @@ export function belege(view) {
     if (d.ai) { e.target.textContent = 'liest …'; try { const ai = await readReceipt(m.meta.settings, await Vt().getFile(it.file), m.accountsOf(4)); await Vt().saveMeta(meta => { meta.inbox.find(x => x.id === it.id).ai = ai; }); } catch (err) { toast(err.message, 'err'); e.target.textContent = 'KI lesen'; } }
     if (d.rm) { if (await confirmBox('Beleg löschen?', { ok: 'Löschen', danger: true })) { await Vt().delFile(it.file).catch(() => {}); await Vt().saveMeta(meta => { meta.inbox = meta.inbox.filter(x => x.id !== it.id); }); } }
     if (d.new) {
-      const preset = { docs: [it.file] };
+      const preset = { docs: [it.file], items: it.ai?.items?.map(i => [i.name, i.amt]) };
       if (it.ai) { preset.d = it.ai.date || today(); preset.t = it.ai.merchant || ''; const tot = it.ai.total || 0; preset.f = [[m.meta.settings.defaultPay, tot, '']]; preset.o = (it.ai.split || []).filter(s => m.acc(+s.acc)).map(s => [+s.acc, r2(s.amount), '']); if (!preset.o.length) preset.o = [['', tot, '']]; }
       await Vt().saveMeta(meta => { meta.inbox = meta.inbox.filter(x => x.id !== it.id); });
       editTx(null, preset);
@@ -328,8 +421,7 @@ export function belege(view) {
       const dd = modal(`<h2>Beleg zuordnen</h2><p class="muted">${amt ? 'Passend zu ' + eur(amt) + (dt ? ' um den ' + dDE(dt) : '') : 'Neueste Buchungen'} – auf eine Buchung klicken.</p>${txTable(cands.length ? cands : Vt().sortedTx().slice(0, 30))}`, { wide: true });
       dd.addEventListener('click', async ev => {
         const tr = ev.target.closest('tr[data-id]'); if (!tr) return;
-        const t = structuredClone(Vt().tx.get(tr.dataset.id)); t.docs = [...(t.docs || []), it.file];
-        await Vt().saveTx([t]); await Vt().saveMeta(meta => { meta.inbox = meta.inbox.filter(x => x.id !== it.id); });
+        await Vt().saveTx([attach(Vt().tx.get(tr.dataset.id), it.file, it.ai)]); await Vt().saveMeta(meta => { meta.inbox = meta.inbox.filter(x => x.id !== it.id); });
         dd.close(); toast('Zugeordnet');
       });
     }

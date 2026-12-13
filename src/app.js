@@ -8,13 +8,16 @@ import { backupDue, backupToFolder } from './backup.js';
 import * as V1 from './views1.js';
 import * as V2 from './views2.js';
 import * as V3 from './views3.js';
+import * as V4 from './views4.js';
+import { takeSharedFiles } from './receipts.js';
+import { startI18n, lang, setLang } from './i18n.js';
 
 export const app = { store: null, vault: null, model: null, user: null, backupNeedsClick: false };
 const root = () => $('#app');
 
 const NAV = [
   ['start', 'Übersicht', V1.start], ['buchungen', 'Buchungen', V1.buchungen], ['konten', 'Konten', V1.konten],
-  ['import', 'Bank-Import', V2.bankImport], ['budgets', 'Budgets', V2.budgets], ['darlehen', 'Darlehen', V2.darlehen],
+  ['import', 'Bank-Import', V2.bankImport], ['budgets', 'Budgets', V2.budgets], ['cashflow', 'Cashflow-Plan', V4.cashflow], ['darlehen', 'Darlehen', V2.darlehen],
   ['projekte', 'Projekte', V2.projekte], ['dauerauftraege', 'Daueraufträge', V2.dauerauftraege], ['auswertung', 'Auswertung', V2.auswertung],
   ['belege', 'Belege', V2.belege], ['einstellungen', 'Einstellungen', V3.einstellungen]
 ];
@@ -41,7 +44,8 @@ function loginScreen(msg = '') {
     <label>Passwort<input type="password" name="pw" autocomplete="current-password" required minlength="8"></label>
     <div class="row"><button class="primary" type="submit">Anmelden</button><button type="button" id="reg">Neu registrieren</button></div></form>
     <p class="small muted">Das Passwort schützt den Zugang. Deine Daten selbst sind zusätzlich mit deiner Passphrase verschlüsselt.</p>
-    <p class="small"><a href="#" id="chg">Speicherort ändern</a></p></section></main>`;
+    <p class="small"><a href="#" id="chg">Speicherort ändern</a> · <a href="#" id="lg" data-raw>${lang() === 'en' ? 'Deutsch' : 'English'}</a></p></section></main>`;
+  $('#lg').onclick = e => { e.preventDefault(); setLang(lang() === 'en' ? 'de' : 'en'); };
   const f = $('#lf');
   f.onsubmit = async e => { e.preventDefault(); try { await app.store.signIn(f.email.value, f.pw.value); boot(); } catch (err) { toast(err.message, 'err'); } };
   $('#reg').onclick = async () => {
@@ -95,7 +99,7 @@ async function openVault(dek) {
   app.model = new Model(app.vault);
   if (app.vault.empty) return V3.onboarding();
   shell();
-  startSync(); autoBackup();
+  startSync(); autoBackup(); sharedReceipts();
 }
 
 // ---------- Rahmen & Navigation ----------
@@ -103,12 +107,13 @@ export function shell() {
   root().innerHTML = `<div class="layout">
     <nav class="side"><a class="brand" href="#start">Finanzen</a>${NAV.map(([k, l]) => `<a href="#${k}" data-k="${k}">${l}</a>`).join('')}
       <button class="primary add" id="addBtn">+ Buchung</button>
-      <p class="small muted who">${h(app.user.email || '')}<br><a href="#" id="lockBtn">Sperren</a></p></nav>
+      <p class="small muted who">${h(app.user.email || '')}<br><a href="#" id="lockBtn">Sperren</a> · <a href="#" id="langBtn" data-raw>${lang() === 'en' ? 'Deutsch' : 'English'}</a></p></nav>
     <main id="view" tabindex="-1"></main>
     <nav class="tabbar"><a href="#start" data-k="start">Übersicht</a><a href="#buchungen" data-k="buchungen">Buchungen</a><button class="fab" id="fab" aria-label="Neue Buchung">+</button><a href="#konten" data-k="konten">Konten</a><a href="#menu" data-k="menu">Mehr</a></nav>
   </div>`;
   $('#addBtn').onclick = $('#fab').onclick = () => V1.editTx(null);
   $('#lockBtn').onclick = e => { e.preventDefault(); lock(); };
+  $('#langBtn').onclick = e => { e.preventDefault(); setLang(lang() === 'en' ? 'de' : 'en'); };
   window.onhashchange = route; route();
   app.vault.on(() => { clearTimeout(app._rt); app._rt = setTimeout(() => { if (!document.querySelector('dialog')) route(true); }, 50); });
 }
@@ -123,8 +128,20 @@ export function route(keepScroll) {
   if (keepScroll === true) window.scrollTo(0, y); else window.scrollTo(0, 0);
 }
 function menu(view) {
-  view.innerHTML = `<h1>Mehr</h1><div class="menu">${NAV.slice(3).map(([k, l]) => `<a href="#${k}">${l}</a>`).join('')}<a href="#" id="lk2">Sperren</a></div>`;
+  view.innerHTML = `<h1>Mehr</h1><div class="menu">${NAV.slice(3).map(([k, l]) => `<a href="#${k}">${l}</a>`).join('')}<a href="#" id="lg2" data-raw>${lang() === 'en' ? 'Sprache: Deutsch' : 'Language: English'}</a><a href="#" id="lk2">Sperren</a></div>`;
+  $('#lg2').onclick = e => { e.preventDefault(); setLang(lang() === 'en' ? 'de' : 'en'); };
   $('#lk2').onclick = e => { e.preventDefault(); lock(); };
+}
+
+// ---------- Über „Teilen“ empfangene Belege ----------
+async function sharedReceipts() {
+  try {
+    const files = await takeSharedFiles(); if (!files.length) return;
+    const r = await V2.importReceipts(files);
+    toast(`${files.length} Beleg(e) empfangen` + (r.matched ? `, ${r.matched} automatisch zugeordnet` : '') + (r.open ? `, ${r.open} im Eingang` : ''));
+    if (r.open) location.hash = '#belege';
+  } catch (e) { console.warn('share', e); }
+  try { const n = await V2.matchInbox(); if (n) toast(n + ' Beleg(e) aus dem Eingang zugeordnet'); } catch {}
 }
 
 // ---------- Abgleich zwischen Geräten ----------
@@ -143,6 +160,7 @@ export async function autoBackup() {
   } catch (e) { console.warn('backup', e); }
 }
 
+startI18n();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 boot();
 

@@ -6,6 +6,7 @@ import { newId } from './vault.js';
 import { loanInfo, splitPayment } from './loans.js';
 import { readReceipt } from './ai.js';
 import { backupToFolder } from './backup.js';
+import { analyzeFile, splitFromItems, itemKey } from './receipts.js';
 
 const M = () => app.model, Vt = () => app.vault;
 export const REFS = ['Karte', 'Lastschrift', 'Abbuchung', 'Umbuchung', 'Bar', 'Eingang', 'Einzahlung', 'Haushaltsgeld'];
@@ -124,11 +125,12 @@ export function editTx(tx, preset = {}) {
     <div class="side2"><fieldset><legend>Von</legend><div id="fL"></div><button type="button" class="link" data-add="f">+ aufteilen</button></fieldset>
     <fieldset><legend>An</legend><div id="oL"></div><button type="button" class="link" data-add="o">+ aufteilen</button></fieldset></div>
     <p class="small" id="chk"></p>
+    <details id="itW" hidden><summary id="itS">Positionen</summary><div id="itL"></div></details>
     <div class="g2"><label>Art<select name="r">${[...new Set([...REFS, t.r].filter(Boolean))].map(r => `<option${r === t.r ? ' selected' : ''}>${h(r)}</option>`).join('')}</select></label>
     <label id="ccW" hidden>Kostenstelle<select name="cc"></select></label></div>
     <label>Notiz<input name="n" value="${h(t.n || '')}"></label>
     <div class="docs"><span class="label">Belege</span><div id="docL"></div>
-      <label class="btn">Foto / PDF hinzufügen<input type="file" id="docF" accept="image/*,application/pdf" capture="environment" multiple hidden></label></div>
+      <div class="row wrap"><label class="btn">Foto / QR-Code<input type="file" id="docF" accept="image/*" capture="environment" hidden></label><label class="btn">PDF / Bild wählen<input type="file" id="docP" accept="image/*,application/pdf" multiple hidden></label></div><p class="small muted" id="rinfo"></p></div>
     <div class="row between">${isNew ? '<span></span>' : '<button type="button" class="danger" id="del">Löschen</button>'}
       <div class="row"><button type="button" data-close>Abbrechen</button>${isNew ? '<button type="submit" name="again" value="1">Speichern + neu</button>' : ''}<button type="submit" class="primary">Speichern</button></div></div>
   </form>`, { wide: true });
@@ -152,7 +154,24 @@ export function editTx(tx, preset = {}) {
     $('#docL', d).innerHTML = [...docs.map((x, i) => `<span class="chip"><a href="#" data-open="${i}">${h(x.name)}</a> <button type="button" class="link" data-rmdoc="${i}">×</button></span>`),
       ...pending.map((x, i) => `<span class="chip new">${h(x.name)} <button type="button" class="link" data-ai="${i}">KI lesen</button> <button type="button" class="link" data-rmp="${i}">×</button></span>`)].join('') || '<span class="muted small">keine</span>';
   };
-  drawLegs(); drawDocs();
+  // Positionen (aus PDF-Beleg): je Artikel ein Konto; ergibt die Aufteilung der Gegenseite
+  let items = (t.items || []).map(([n, a, acc]) => ({ name: n, amt: a, acc: acc || null }));
+  const itemDefaults = () => { const map = m.meta.itemMap || {}; const fb = t.o.find(l => l[0] && !m.isMoney(l[0]))?.[0] || null; for (const it of items) if (!it.acc) it.acc = (map[itemKey(it.name)] && m.acc(map[itemKey(it.name)])) ? map[itemKey(it.name)] : fb; };
+  const applyItems = () => {
+    if (!items.length) return; const tot = amount() || items.reduce((s, i) => s + i.amt, 0);
+    const fb = items.find(i => i.acc)?.acc || t.o[0][0];
+    const by = new Map(); for (const i of items) { const a = i.acc || fb; by.set(a, r2((by.get(a) || 0) + i.amt)); }
+    let legs = [...by].filter(([a, v]) => a && v > 0.004).map(([a, v]) => [a, v, '']);
+    if (legs.length) { legs.sort((x, y) => y[1] - x[1]); legs[0][1] = r2(legs[0][1] + r2(tot - legs.reduce((s, l) => s + l[1], 0))); t.o = legs; drawLegs(); check(); }
+  };
+  const drawItems = () => {
+    $('#itW', d).hidden = !items.length; if (!items.length) return;
+    const unk = items.filter(i => !(m.meta.itemMap || {})[itemKey(i.name)]).length;
+    $('#itS', d).textContent = `${items.length} Positionen${unk ? ` · ${unk} neu – bitte Konto prüfen` : ' · alle bekannt'}`;
+    $('#itL', d).innerHTML = `<table class="list">${items.map((i, k) => `<tr><td>${h(i.name)}</td><td class="num">${eur(i.amt)}</td><td><select data-it="${k}">${accOptions(m, i.acc, { filter: a => m.isExpense(a.id) || m.clsOf(a.id) === 7 })}</select></td></tr>`).join('')}</table><p class="small muted">Die App merkt sich die Zuordnung je Artikel für künftige Belege.</p>`;
+  };
+  d.addEventListener('change', e => { const k = e.target.dataset.it; if (k != null) { items[+k].acc = +e.target.value || null; applyItems(); } });
+  drawLegs(); drawDocs(); if (items.length) { itemDefaults(); drawItems(); }
   f.amt.addEventListener('input', fill);
   f.t.addEventListener('change', () => { // Vorschlag aus gleichem Text übernehmen
     if (!isNew) return; const last = m.suggestFromText(f.t.value); if (!last) return;
@@ -181,7 +200,34 @@ export function editTx(tx, preset = {}) {
       } catch (err) { toast(err.message, 'err'); b.textContent = 'KI lesen'; }
     }
   });
-  $('#docF', d).addEventListener('change', e => { pending.push(...e.target.files); e.target.value = ''; drawDocs(); });
+  let qrSerial = null;
+  const onFiles = async e => {
+    const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+    pending.push(...files); drawDocs();
+    $('#rinfo', d).textContent = 'Lese Beleg …';
+    const info = await analyzeFile(files[0]);
+    if (!info || !info.total) { $('#rinfo', d).textContent = files[0].type.startsWith('image/') ? 'Kein Kassen-QR-Code erkannt – Beleg ist trotzdem angehängt.' : 'Betrag nicht erkannt – Beleg ist trotzdem angehängt.'; return; }
+    if (!amount()) f.amt.value = num2(info.total);
+    if (info.date) f.d.value = info.date;
+    const mapped = info.serial && (m.meta.qrMap || {})[info.serial];
+    if (mapped && isNew) { // diese Kasse kennen wir schon
+      f.t.value = mapped.t; f.r.value = mapped.r || f.r.value;
+      if (mapped.f) t.f = [[mapped.f, info.total, '']];
+      t.o = mapped.o.map(([a, sh]) => [a, r2(info.total * sh), '']);
+      drawLegs();
+    } else if (isNew && !f.t.value && info.merchant) { f.t.value = info.merchant; f.t.dispatchEvent(new Event('change')); }
+    if (info.pay === 'Bar' && isNew) f.r.value = 'Bar';
+    if (info.items?.length) {
+      const { classifyUnknownItems } = await import('./views2.js');
+      await classifyUnknownItems(info.items);
+      items = info.items.map(i => ({ name: i.name, amt: i.amt, acc: null })); itemDefaults(); drawItems(); applyItems();
+    }
+    qrSerial = info.serial || null;
+    fill();
+    $('#rinfo', d).textContent = `Erkannt: ${eur(info.total)}${info.date ? ' vom ' + dDE(info.date) : ''}${info.merchant ? ' · ' + info.merchant : ''}${info.pay ? ' · ' + (info.pay === 'Bar' ? 'bar' : 'Karte') : ''}${mapped ? ' · Kasse bekannt' : info.serial ? ' · neue Kasse – wird nach dem Speichern gemerkt' : ''}`;
+  };
+  $('#docF', d).addEventListener('change', onFiles);
+  $('#docP', d).addEventListener('change', onFiles);
   $('#del', d)?.addEventListener('click', async () => {
     if (!(await confirmBox('Diese Buchung löschen?', { ok: 'Löschen', danger: true }))) return;
     await Vt().saveTx([], [t.id]); for (const x of docs) Vt().delFile(x).catch(() => {}); d.close(); toast('Gelöscht');
@@ -196,7 +242,10 @@ export function editTx(tx, preset = {}) {
       for (const file of pending) docs.push(await Vt().putFile(file));
       const keepStatus = (legs, old) => legs.map(l => { const o = old?.find(x => x[0] === l[0]); return [l[0], r2(l[1]), o ? o[2] : (l[2] || '')]; });
       const out = { ...t, d: f.d.value, t: f.t.value.trim(), r: f.r.value, n: f.n.value.trim() || undefined, f: keepStatus(t.f, tx?.f), o: keepStatus(t.o, tx?.o), docs: docs.length ? docs : undefined, cc: f.cc.value ? +f.cc.value : undefined };
+      if (items.length) out.items = items.map(i => [i.name, i.amt, i.acc]);
       await Vt().saveTx([out]);
+      if (items.length) await Vt().saveMeta(meta => { meta.itemMap = meta.itemMap || {}; for (const i of items) if (i.acc) meta.itemMap[itemKey(i.name)] = i.acc; });
+      if (qrSerial) { const tot = txAmount(out); await Vt().saveMeta(meta => { meta.qrMap = meta.qrMap || {}; meta.qrMap[qrSerial] = { t: out.t, r: out.r, f: out.f.length === 1 ? out.f[0][0] : null, o: out.o.map(l => [l[0], tot ? l[1] / tot : 1 / out.o.length]) }; }); }
       d.close(); toast('Gespeichert');
       if (again) editTx(null, { f: out.f.map(l => [l[0], 0, '']), r: out.r, d: out.d });
     } catch (err) { toast(err.message, 'err'); btns.forEach(b => b.disabled = false); }
@@ -243,7 +292,9 @@ export function konto(view, [idS]) {
   <div class="row wrap">${money ? `<button id="rec" class="${rs ? 'on' : ''}">${rs ? 'Abgleich läuft' : 'Abgleichen'}</button><a class="btn" href="#import/${id}">Kontoauszug importieren</a>` : ''}
     ${isAsset ? '<button id="val">Wert erfassen</button>' : ''}<button id="nb">+ Buchung</button></div>
   ${lastRec ? `<p class="small muted">Zuletzt abgeglichen: ${dDE(lastRec.d)} mit ${eur(lastRec.balance)}</p>` : ''}
-  <div id="recBox"></div><div id="led"></div>`;
+  <div id="recBox"></div>
+  <div class="row wrap small"><label class="check"><input type="checkbox" id="noDoc"> nur Buchungen ohne Beleg</label><label class="check"><input type="checkbox" id="onlyOpen"> nur nicht abgeglichene</label><span class="muted" id="ledInfo"></span></div>
+  <div id="led"></div>`;
   const drawRec = () => {
     const st = recState.get(id); const box = $('#recBox');
     if (!st) { box.innerHTML = ''; return; }
@@ -265,14 +316,19 @@ export function konto(view, [idS]) {
   };
   const drawLed = () => {
     const st = recState.get(id);
-    const rows = led.slice().reverse().filter(l => !st || m.legStatus(l.tx, id) !== 'R').slice(0, limit);
-    $('#led').innerHTML = `<table class="tx stack"><thead><tr>${st ? '<th></th>' : ''}<th>Datum</th><th>Text</th><th>Gegenkonto</th><th class="num">Betrag</th><th class="num">Saldo</th><th></th></tr></thead><tbody>${rows.map(l => {
+    const noDoc = $('#noDoc')?.checked, onlyOpen = $('#onlyOpen')?.checked || !!st;
+    const all = led.slice().reverse().filter(l => (!onlyOpen || m.legStatus(l.tx, id) !== 'R') && (!noDoc || !l.tx.docs?.length));
+    const rows = all.slice(0, limit);
+    $('#ledInfo').textContent = `${all.length} Buchungen · ${led.filter(l => l.tx.docs?.length).length} mit Beleg`;
+    $('#led').innerHTML = `<table class="tx stack"><thead><tr>${st ? '<th></th>' : ''}<th>Datum</th><th>Text</th><th>Gegenkonto</th><th class="num">Betrag</th><th class="num">Saldo</th><th>Beleg</th><th></th></tr></thead><tbody>${rows.map(l => {
       const other = (l.amt < 0 ? l.tx.o : l.tx.f).filter(x => x[0] !== id).map(x => h(m.accName(x[0]))).join(', ');
       const s = m.legStatus(l.tx, id);
-      return `<tr data-id="${h(l.tx.id)}">${st ? `<td><input type="checkbox" data-tick="${h(l.tx.id)}" ${st.ticked.has(l.tx.id) ? 'checked' : ''} aria-label="abhaken"></td>` : ''}<td>${dDE(l.tx.d)}</td><td>${h(l.tx.t)}${l.tx.docs?.length ? ' <span class="tag">Beleg</span>' : ''}</td><td>${other}</td><td class="num ${cls(l.amt)}">${eur(l.amt)}</td><td class="num">${eur(l.bal)}</td><td>${s === 'R' ? '<span class="ok" title="abgeglichen">✓</span>' : ''}</td></tr>`;
+      return `<tr data-id="${h(l.tx.id)}">${st ? `<td><input type="checkbox" data-tick="${h(l.tx.id)}" ${st.ticked.has(l.tx.id) ? 'checked' : ''} aria-label="abhaken"></td>` : ''}<td>${dDE(l.tx.d)}</td><td>${h(l.tx.t)}</td><td>${other}</td><td class="num ${cls(l.amt)}">${eur(l.amt)}</td><td class="num">${eur(l.bal)}</td><td>${l.tx.docs?.length ? `<button class="link" data-doc="${h(l.tx.id)}">ansehen</button>` : '<span class="muted small">–</span>'}</td><td>${s === 'R' ? '<span class="ok" title="abgeglichen">✓</span>' : ''}</td></tr>`;
     }).join('')}</tbody></table>${led.length > limit && !st ? '<button id="more">Weitere anzeigen</button>' : ''}`;
     $('#more')?.addEventListener('click', () => { limit += 500; drawLed(); });
   };
+  $('#noDoc').onchange = $('#onlyOpen').onchange = () => drawLed();
+  $('#led').addEventListener('click', e => { const tid = e.target.dataset.doc; if (tid) { e.stopPropagation(); const t = Vt().tx.get(tid); if (t?.docs?.length) openDoc(t.docs[0]); } }, true);
   $('#led').addEventListener('change', e => { const tid = e.target.dataset.tick; if (!tid) return; const st = recState.get(id); e.target.checked ? st.ticked.add(tid) : st.ticked.delete(tid); drawRec(); });
   bindTxRows($('#led'));
   $('#rec')?.addEventListener('click', () => { if (!recState.get(id)) recState.set(id, { ticked: new Set(), stmt: '', date: today() }); konto(view, [idS]); });

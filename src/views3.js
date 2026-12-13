@@ -6,6 +6,7 @@ import { rewrapPass, newRecovery } from './crypto.js';
 import { readMoneyPlan } from './mpimport.js';
 import { canPickFolder, pickFolder, folderState, backupToFolder, backupBlob, readBackupFile, restoreBackup, exportCSV, exportJSON, download, stampName } from './backup.js';
 import { today } from './model.js';
+import { lang, setLang } from './i18n.js';
 
 const root = () => $('#app');
 const M = () => app.model, Vt = () => app.vault;
@@ -118,6 +119,7 @@ export async function einstellungen(view, [sub]) {
   const m = M(), s = m.meta.settings;
   const fs = await folderState();
   view.innerHTML = `<h1>Einstellungen</h1>
+  <section class="card"><h2>Sprache / Language</h2><div class="seg" data-raw><button data-lang="de" class="${lang() === 'de' ? 'on' : ''}">Deutsch</button><button data-lang="en" class="${lang() === 'en' ? 'on' : ''}">English</button></div></section>
   <section class="card"><h2>Backup</h2>
     <p>Backups sind <b>verschlüsselt</b> – du kannst sie bedenkenlos in OneDrive ablegen. Zum Öffnen brauchst du deine Passphrase (bzw. den Wiederherstellungsschlüssel).</p>
     ${canPickFolder() ? `<p>Automatisch: ${fs.handle ? `Ordner <b>${h(fs.name)}</b>${fs.last ? ', letztes Backup ' + new Date(fs.last).toLocaleString('de-DE') : ', noch kein Backup'}` : '<span class="neg">kein Ordner gewählt</span>'}</p>
@@ -155,6 +157,7 @@ export async function einstellungen(view, [sub]) {
   };
   $('#sd').onchange = async e => { const f = e.currentTarget; await Vt().saveMeta(meta => { meta.settings.defaultPay = +f.defaultPay.value || null; meta.settings.interestAcc = +f.interestAcc.value || null; }); toast('Gespeichert'); };
   $('#ai').onchange = async e => { const f = e.currentTarget; await Vt().saveMeta(meta => { meta.settings.aiKey = f.aiKey.value.trim() || undefined; meta.settings.aiModel = f.aiModel.value.trim() || undefined; }); toast('Gespeichert'); };
+  view.addEventListener('click', e => { const l = e.target.dataset.lang; if (l && l !== lang()) setLang(l); });
   view.addEventListener('click', async e => { const id = e.target.dataset.rr; if (id) { await Vt().saveMeta(meta => { meta.rules = meta.rules.filter(r => r.id !== id); }); } });
   $('#mp').onchange = async e => { const f = e.target.files[0]; if (f && await confirmBox('Alle Buchungen durch den Stand aus dieser MoneyPlan-Datei ersetzen?', { ok: 'Übernehmen', danger: true })) importMoneyPlan(f, false); };
   $('#ec').onclick = () => download(exportCSV(m), stampName('Buchungen', 'csv'));
