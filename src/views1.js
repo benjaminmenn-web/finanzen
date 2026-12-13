@@ -1,0 +1,290 @@
+// Übersicht, Buchungen, Erfassen/Bearbeiten, Konten, Kontoauszug mit Abgleich.
+import { app, autoBackup } from './app.js';
+import { h, $, $$, eur, dDE, monDE, cls, toast, modal, confirmBox, accOptions, parseNum, num2, bars, line } from './ui.js';
+import { today, ym, r2, txAmount, addMonths } from './model.js';
+import { newId } from './vault.js';
+import { loanInfo, splitPayment } from './loans.js';
+import { readReceipt } from './ai.js';
+import { backupToFolder } from './backup.js';
+
+const M = () => app.model, Vt = () => app.vault;
+export const REFS = ['Karte', 'Lastschrift', 'Abbuchung', 'Umbuchung', 'Bar', 'Eingang', 'Einzahlung', 'Haushaltsgeld'];
+
+// ---------- Übersicht ----------
+export function start(view) {
+  const m = M(), t = today(), mon = ym(t);
+  const nw = m.netWorth();
+  const money = m.accountsOf(2).map(a => ({ a, b: m.balance(a.id) })).filter(x => Math.abs(x.b) > 0.004 || x.a.id === m.meta.settings.defaultPay);
+  const s = m.monthSummary(mon), sPrev = m.monthSummary(ym(addMonths(t, -1)));
+  const due = m.dueRecurring(t), soon = m.meta.recur.filter(r => !r.paused && r.next > t && r.next <= addMonths(t, 0).slice(0, 8) + '31').slice(0, 6);
+  const over = m.budgetRows(mon).filter(b => b.budget > 0 && b.spent > b.budget).sort((a, b) => (b.spent - b.budget) - (a.spent - a.budget)).slice(0, 5);
+  const loanWarn = m.meta.loans.filter(l => !m.acc(l.acc)?.inactive && l.kind === 'in').map(l => ({ l, i: loanInfo(m, l) })).filter(x => x.i.warn || !x.l.fixedUntil && x.l.rate > 0 && Math.abs(x.i.bal) > 1);
+  const open = m.accountsOf(2).map(a => ({ a, n: m.openCount(a.id) })).filter(x => x.n > 0).sort((a, b) => b.n - a.n);
+  const series = m.months(24).map(mo => ({ l: monDE(mo), v: m.netWorth(mo + '-31').total }));
+  view.innerHTML = `
+  <section class="hero">
+    <div><p class="label">Nettovermögen</p><p class="big">${eur(nw.total, true)}</p>
+      <p class="muted">Geld ${eur(nw.money, true)} · Vermögenswerte ${eur(nw.assets, true)} · Darlehen ${eur(nw.debts, true)}${nw.lent ? ' · verliehen ' + eur(nw.lent, true) : ''}</p></div>
+    <div class="chart">${line(series)}</div>
+  </section>
+  ${app.backupNeedsClick ? `<div class="note row between"><span>Backup in deinen Ordner ist fällig.</span><button class="primary" id="bkNow">Jetzt sichern</button></div>` : ''}
+  <div class="grid">
+    <section class="card"><h2>Geldkonten</h2><table class="list">${money.map(x => `<tr><td><a href="#konto/${x.a.id}">${h(x.a.name)}</a></td><td class="num ${x.b < 0 ? 'neg' : ''}">${eur(x.b)}</td></tr>`).join('')}
+      <tr class="sum"><td>Summe</td><td class="num">${eur(nw.money)}</td></tr></table></section>
+    <section class="card"><h2>${monDE(mon, true)}</h2>
+      <div class="kpis"><div><p class="label">Einnahmen</p><p class="mid pos">${eur(s.inc, true)}</p></div><div><p class="label">Ausgaben</p><p class="mid">${eur(s.exp, true)}</p></div><div><p class="label">Saldo</p><p class="mid ${cls(s.net)}">${eur(s.net, true)}</p></div></div>
+      <p class="small muted">Vormonat: Einnahmen ${eur(sPrev.inc, true)}, Ausgaben ${eur(sPrev.exp, true)}</p>
+      ${over.length ? `<h3>Über Budget</h3>${bars(over.map(b => ({ label: b.acc.name, value: b.spent, cls: 'neg', sub: 'Budget ' + eur(b.budget, true) })))}` : '<p class="muted">Alle Budgets im Rahmen.</p>'}
+      <p><a href="#budgets">Alle Budgets →</a></p></section>
+    <section class="card"><h2>Daueraufträge</h2>
+      ${due.length ? `<p><b>${due.length} fällig</b></p><table class="list">${due.map(r => `<tr><td>${dDE(r.next)}</td><td>${h(r.text)}</td><td class="num">${eur(r.amount)}</td></tr>`).join('')}</table><button class="primary" id="bookDue">Alle fälligen buchen</button>` : '<p class="muted">Nichts fällig.</p>'}
+      ${soon.length ? `<h3>Demnächst</h3><table class="list">${soon.map(r => `<tr><td>${dDE(r.next)}</td><td>${h(r.text)}</td><td class="num">${eur(r.amount)}</td></tr>`).join('')}</table>` : ''}</section>
+    <section class="card"><h2>Hinweise</h2><ul class="hints">
+      ${loanWarn.map(x => x.l.fixedUntil ? `<li class="${x.i.warn === 'akut' ? 'neg' : ''}"><a href="#darlehen">${h(x.l.name)}</a>: Zinsbindung endet ${dDE(x.l.fixedUntil)} (in ${x.i.monthsToFixed} Monaten), Restschuld dann ca. ${eur(x.i.restAtFixed, true)}. Anschlussfinanzierung prüfen.</li>` : `<li><a href="#darlehen">${h(x.l.name)}</a>: Zinsbindung noch nicht eingetragen.</li>`).join('')}
+      ${open.slice(0, 4).map(x => `<li><a href="#konto/${x.a.id}">${h(x.a.name)}</a>: ${x.n} Buchungen nicht abgeglichen</li>`).join('')}
+      ${!loanWarn.length && !open.length ? '<li class="muted">Keine offenen Punkte.</li>' : ''}</ul></section>
+  </div>`;
+  $('#bookDue')?.addEventListener('click', () => bookRecurring(due));
+  $('#bkNow')?.addEventListener('click', async e => { e.target.disabled = true; try { const r = await backupToFolder(app.store, { interactive: true }); app.backupNeedsClick = false; toast('Backup gespeichert: ' + r.name); start(view); } catch (err) { toast(err.message, 'err'); e.target.disabled = false; } });
+}
+
+// Daueraufträge buchen (alle Termine bis heute), Darlehensraten automatisch in Zins/Tilgung aufteilen
+export async function bookRecurring(list) {
+  const m = M(), t = today(), txs = [];
+  const recur = structuredClone(m.meta.recur); let skipped = 0;
+  for (const r0 of list) {
+    const r = recur.find(x => x.id === r0.id);
+    let guard = 0;
+    while (r.next && r.next <= t && guard++ < 60) {
+      // schon vorhanden (z. B. per Bank-Import)? Dann nur den Termin weiterschieben
+      const dup = m.ledgerRaw(r.from).find(l => l.amt < 0 && Math.abs(-l.amt - r.amount) < 0.005 && Math.abs(Date.parse(l.tx.d) - Date.parse(r.next)) <= 5 * 864e5 && (l.tx.rec === r.id || l.tx.o.some(x => x[0] === r.to)));
+      if (dup) { r.last = r.next; r.next = m.nextDate(r); skipped++; continue; }
+      const loan = r.loan && m.meta.loans.find(l => l.acc === r.to || l.acc === r.from);
+      const to = loan && loan.kind === 'in' ? splitPayment(m, loan, r.amount) : [[r.to, r.amount, '']];
+      txs.push({ id: newId('t'), d: r.next, t: r.text, r: r.ref || 'Lastschrift', f: [[r.from, r.amount, '']], o: to, rec: r.id });
+      r.last = r.next; r.next = m.nextDate(r);
+    }
+  }
+  if (txs.length) await Vt().saveTx(txs);
+  await Vt().saveMeta(meta => { for (const r of recur) { const x = meta.recur.find(y => y.id === r.id); if (x) { x.next = r.next; x.last = r.last; } } });
+  toast(txs.length + ' Buchungen erzeugt' + (skipped ? `, ${skipped} waren schon gebucht` : ''));
+}
+
+// ---------- Buchungsliste ----------
+const flt = { q: '', acc: '', from: '', to: '', open: false, limit: 150 };
+export function buchungen(view) {
+  const m = M();
+  view.innerHTML = `<div class="row between"><h1>Buchungen</h1><button class="primary" id="nb">+ Buchung</button></div>
+  <form class="filters" id="ff"><input type="search" name="q" placeholder="Suchen: Text, Betrag, Notiz" value="${h(flt.q)}">
+  <select name="acc">${accOptions(m, +flt.acc || null, { empty: 'Alle Konten', includeInactive: true })}</select>
+  <input type="date" name="from" value="${flt.from}" aria-label="von"><input type="date" name="to" value="${flt.to}" aria-label="bis"></form>
+  <div id="tl"></div>`;
+  const f = $('#ff');
+  const draw = () => {
+    const q = flt.q.trim().toLowerCase(), qn = parseNum(flt.q), acc = +flt.acc;
+    let n = 0; const rows = [];
+    for (const t of Vt().sortedTx()) {
+      if (flt.from && t.d < flt.from) continue; if (flt.to && t.d > flt.to) continue;
+      if (acc && !t.f.some(l => l[0] === acc) && !t.o.some(l => l[0] === acc)) continue;
+      if (q && !(t.t.toLowerCase().includes(q) || (t.n || '').toLowerCase().includes(q) || (!isNaN(qn) && qn && Math.abs(txAmount(t) - Math.abs(qn)) < 0.005) || [...t.f, ...t.o].some(l => m.accName(l[0]).toLowerCase().includes(q)))) continue;
+      n++; if (rows.length < flt.limit) rows.push(t);
+    }
+    $('#tl').innerHTML = `<p class="small muted">${n} Buchungen</p>${txTable(rows, acc)}${n > rows.length ? `<button id="more">Weitere anzeigen</button>` : ''}`;
+    $('#more')?.addEventListener('click', () => { flt.limit += 300; draw(); });
+    bindTxRows($('#tl'));
+  };
+  f.oninput = () => { Object.assign(flt, { q: f.q.value, acc: f.acc.value, from: f.from.value, to: f.to.value, limit: 150 }); clearTimeout(f._t); f._t = setTimeout(draw, 150); };
+  f.onsubmit = e => e.preventDefault();
+  $('#nb').onclick = () => editTx(null);
+  draw();
+}
+export function txTable(rows, ownAcc) {
+  const m = M();
+  return `<table class="tx stack"><thead><tr><th>Datum</th><th>Text</th><th>Von</th><th>An</th><th class="num">Betrag</th></tr></thead><tbody>${rows.map(t => {
+    const legs = l => l.map(x => h(m.accName(x[0]))).join(', ');
+    const out = ownAcc && t.f.some(l => l[0] === ownAcc) && !t.o.some(l => l[0] === ownAcc);
+    return `<tr data-id="${h(t.id)}"><td>${dDE(t.d)}</td><td>${h(t.t)}${t.docs?.length ? ' <span class="tag">Beleg</span>' : ''}<div class="small muted">${h(t.r)}</div></td><td>${legs(t.f)}</td><td>${legs(t.o)}</td><td class="num ${out ? 'neg' : ''}">${eur(out ? -txAmount(t) : txAmount(t))}</td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+export function bindTxRows(el) { el.addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr && !e.target.closest('input,a,button')) editTx(Vt().tx.get(tr.dataset.id)); }); }
+
+// ---------- Erfassen / Bearbeiten ----------
+export function editTx(tx, preset = {}) {
+  const m = M(), isNew = !tx;
+  const settings = m.meta.settings;
+  const t = tx ? structuredClone(tx) : { id: newId('t'), d: today(), t: '', r: 'Karte', f: [[settings.defaultPay || '', 0, '']], o: [['', 0, '']], ...preset };
+  let docs = t.docs ? [...t.docs] : [];
+  const pending = [];
+  const amt0 = txAmount(t) || '';
+  const d = modal(`<h2>${isNew ? 'Neue Buchung' : 'Buchung bearbeiten'}</h2>
+  <form id="tf" autocomplete="off">
+    <div class="g2"><label>Betrag<input name="amt" inputmode="decimal" value="${amt0 ? num2(amt0) : ''}" required class="amt" placeholder="0,00"></label>
+    <label>Datum<input type="date" name="d" value="${t.d}" required></label></div>
+    <label>Text<input name="t" value="${h(t.t)}" list="txts" required placeholder="z. B. Globus, Strom, Tanken"></label><datalist id="txts">${m.textList().slice(0, 400).map(x => `<option value="${h(x)}">`).join('')}</datalist>
+    <div class="side2"><fieldset><legend>Von</legend><div id="fL"></div><button type="button" class="link" data-add="f">+ aufteilen</button></fieldset>
+    <fieldset><legend>An</legend><div id="oL"></div><button type="button" class="link" data-add="o">+ aufteilen</button></fieldset></div>
+    <p class="small" id="chk"></p>
+    <div class="g2"><label>Art<select name="r">${[...new Set([...REFS, t.r].filter(Boolean))].map(r => `<option${r === t.r ? ' selected' : ''}>${h(r)}</option>`).join('')}</select></label>
+    <label id="ccW" hidden>Kostenstelle<select name="cc"></select></label></div>
+    <label>Notiz<input name="n" value="${h(t.n || '')}"></label>
+    <div class="docs"><span class="label">Belege</span><div id="docL"></div>
+      <label class="btn">Foto / PDF hinzufügen<input type="file" id="docF" accept="image/*,application/pdf" capture="environment" multiple hidden></label></div>
+    <div class="row between">${isNew ? '<span></span>' : '<button type="button" class="danger" id="del">Löschen</button>'}
+      <div class="row"><button type="button" data-close>Abbrechen</button>${isNew ? '<button type="submit" name="again" value="1">Speichern + neu</button>' : ''}<button type="submit" class="primary">Speichern</button></div></div>
+  </form>`, { wide: true });
+  const f = $('#tf', d);
+  const legHtml = (side, legs) => legs.map((l, i) => `<div class="leg"><select data-s="${side}" data-i="${i}" required>${accOptions(m, l[0] || null)}</select>${legs.length > 1 ? `<input data-a="${side}" data-i="${i}" inputmode="decimal" value="${l[1] ? num2(l[1]) : ''}" placeholder="Betrag"><button type="button" class="link" data-rm="${side}" data-i="${i}">×</button>` : ''}</div>`).join('');
+  const drawLegs = () => { $('#fL', d).innerHTML = legHtml('f', t.f); $('#oL', d).innerHTML = legHtml('o', t.o); check(); cc(); };
+  const amount = () => parseNum(f.amt.value);
+  const fill = () => { const a = amount(); for (const s of ['f', 'o']) { if (t[s].length === 1) t[s][0][1] = a; else { const rest = r2(a - t[s].slice(1).reduce((x, l) => x + (l[1] || 0), 0)); t[s][0][1] = rest; const inp = $(`input[data-a="${s}"][data-i="0"]`, d); if (inp) inp.value = num2(rest); } } check(); };
+  const check = () => {
+    const a = amount(), sf = r2(t.f.reduce((x, l) => x + (l[1] || 0), 0)), so = r2(t.o.reduce((x, l) => x + (l[1] || 0), 0));
+    const ok = !isNaN(a) && a > 0 && Math.abs(sf - a) < 0.005 && Math.abs(so - a) < 0.005;
+    $('#chk', d).innerHTML = ok || !f.amt.value.trim() ? '' : `<span class="neg">Aufteilung stimmt nicht: Von ${eur(sf)}, An ${eur(so)}, Betrag ${eur(a || 0)}</span>`;
+    return ok;
+  };
+  const cc = () => { // Kostenstellen, wenn auf ein Projekt gebucht wird
+    const p = m.meta.projects.find(p => t.o.some(l => l[0] === p.acc));
+    $('#ccW', d).hidden = !p?.centres.length;
+    if (p) f.cc.innerHTML = '<option value="">—</option>' + p.centres.map(c => `<option value="${c.id}"${c.id === t.cc ? ' selected' : ''}>${h(c.name)}</option>`).join('');
+  };
+  const drawDocs = () => {
+    $('#docL', d).innerHTML = [...docs.map((x, i) => `<span class="chip"><a href="#" data-open="${i}">${h(x.name)}</a> <button type="button" class="link" data-rmdoc="${i}">×</button></span>`),
+      ...pending.map((x, i) => `<span class="chip new">${h(x.name)} <button type="button" class="link" data-ai="${i}">KI lesen</button> <button type="button" class="link" data-rmp="${i}">×</button></span>`)].join('') || '<span class="muted small">keine</span>';
+  };
+  drawLegs(); drawDocs();
+  f.amt.addEventListener('input', fill);
+  f.t.addEventListener('change', () => { // Vorschlag aus gleichem Text übernehmen
+    if (!isNew) return; const last = m.suggestFromText(f.t.value); if (!last) return;
+    const a = amount() || txAmount(last), tot = txAmount(last);
+    const scale = legs => legs.map(l => [l[0], r2(l[1] / tot * a), '']);
+    t.f = scale(last.f); t.o = scale(last.o); t.r = last.r; f.r.value = last.r;
+    if (!amount()) f.amt.value = num2(a);
+    drawLegs(); fill();
+  });
+  d.addEventListener('change', e => { const s = e.target.dataset.s; if (s) { t[s][+e.target.dataset.i][0] = +e.target.value || ''; cc(); } });
+  d.addEventListener('input', e => { const s = e.target.dataset.a; if (s) { t[s][+e.target.dataset.i][1] = parseNum(e.target.value) || 0; if (+e.target.dataset.i > 0) fill(); else check(); } });
+  d.addEventListener('click', async e => {
+    const b = e.target;
+    if (b.dataset.add) { t[b.dataset.add].push(['', 0, '']); drawLegs(); fill(); }
+    if (b.dataset.rm) { t[b.dataset.rm].splice(+b.dataset.i, 1); drawLegs(); fill(); }
+    if (b.dataset.rmdoc) { docs.splice(+b.dataset.rmdoc, 1); drawDocs(); }
+    if (b.dataset.rmp) { pending.splice(+b.dataset.rmp, 1); drawDocs(); }
+    if (b.dataset.open) { e.preventDefault(); openDoc(docs[+b.dataset.open]); }
+    if (b.dataset.ai) {
+      b.textContent = 'liest …';
+      try {
+        const r = await readReceipt(m.meta.settings, pending[+b.dataset.ai], m.accountsOf(4));
+        if (r.total) f.amt.value = num2(r.total); if (r.date) f.d.value = r.date; if (r.merchant && !f.t.value) f.t.value = r.merchant;
+        if (r.split?.length) { t.o = r.split.filter(s => m.acc(+s.acc)).map(s => [+s.acc, r2(s.amount), '']); if (!t.o.length) t.o = [['', 0, '']]; }
+        drawLegs(); fill(); b.textContent = 'gelesen';
+      } catch (err) { toast(err.message, 'err'); b.textContent = 'KI lesen'; }
+    }
+  });
+  $('#docF', d).addEventListener('change', e => { pending.push(...e.target.files); e.target.value = ''; drawDocs(); });
+  $('#del', d)?.addEventListener('click', async () => {
+    if (!(await confirmBox('Diese Buchung löschen?', { ok: 'Löschen', danger: true }))) return;
+    await Vt().saveTx([], [t.id]); for (const x of docs) Vt().delFile(x).catch(() => {}); d.close(); toast('Gelöscht');
+  });
+  f.onsubmit = async e => {
+    e.preventDefault(); fill();
+    if (!check()) return toast('Beträge prüfen', 'err');
+    if ([...t.f, ...t.o].some(l => !l[0])) return toast('Bitte alle Konten wählen', 'err');
+    const again = e.submitter?.name === 'again';
+    const btns = $$('button[type=submit]', d); btns.forEach(b => b.disabled = true);
+    try {
+      for (const file of pending) docs.push(await Vt().putFile(file));
+      const keepStatus = (legs, old) => legs.map(l => { const o = old?.find(x => x[0] === l[0]); return [l[0], r2(l[1]), o ? o[2] : (l[2] || '')]; });
+      const out = { ...t, d: f.d.value, t: f.t.value.trim(), r: f.r.value, n: f.n.value.trim() || undefined, f: keepStatus(t.f, tx?.f), o: keepStatus(t.o, tx?.o), docs: docs.length ? docs : undefined, cc: f.cc.value ? +f.cc.value : undefined };
+      await Vt().saveTx([out]);
+      d.close(); toast('Gespeichert');
+      if (again) editTx(null, { f: out.f.map(l => [l[0], 0, '']), r: out.r, d: out.d });
+    } catch (err) { toast(err.message, 'err'); btns.forEach(b => b.disabled = false); }
+  };
+  setTimeout(() => f.amt.focus(), 50);
+}
+export async function openDoc(x) {
+  try {
+    const blob = await Vt().getFile(x); const url = URL.createObjectURL(blob);
+    const dd = modal(blob.type.startsWith('image/') ? `<img class="docimg" src="${url}" alt="${h(x.name)}">` : `<p>${h(x.name)}</p><p><a href="${url}" download="${h(x.name)}">Herunterladen</a></p>`, { wide: true, onClose: () => URL.revokeObjectURL(url) });
+    if (blob.type === 'application/pdf') { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.textContent = 'Im neuen Tab öffnen'; dd.append(a); }
+  } catch (e) { toast('Beleg konnte nicht geladen werden: ' + e.message, 'err'); }
+}
+
+// ---------- Kontenübersicht ----------
+export function konten(view) {
+  const m = M();
+  const sect = (cls, title, val = a => m.balance(a.id)) => {
+    const list = m.accountsOf(cls).map(a => ({ a, b: val(a) })).filter(x => cls !== 4 && cls !== 1 || true);
+    const byCat = new Map(); for (const x of list) { const c = m.catMap().get(x.a.cat)?.name || ''; if (!byCat.has(c)) byCat.set(c, []); byCat.get(c).push(x); }
+    return `<section class="card"><h2>${title}</h2>${[...byCat].map(([c, xs]) => `<h3>${h(c)}</h3><table class="list">${xs.map(x => `<tr><td><a href="#konto/${x.a.id}">${h(x.a.name)}</a></td><td class="num ${cls === 2 || cls === 3 ? (x.b < 0 ? 'neg' : '') : ''}">${eur(x.b)}</td></tr>`).join('')}</table>`).join('')}</section>`;
+  };
+  const yr = today().slice(0, 4);
+  const ytd = a => { let s = 0; const mm = m.flows().get(a.id); if (mm) for (const [mo, x] of mm) if (mo.startsWith(yr)) s += x; return m.clsOf(a.id) === 1 ? -s : s; };
+  view.innerHTML = `<div class="row between"><h1>Konten</h1><a class="btn" href="#einstellungen/konten">Konten verwalten</a></div>
+  <div class="grid">${sect(2, 'Geldkonten')}${sect(3, 'Darlehen')}${sect(5, 'Vermögenswerte', a => m.assetValue(a.id))}${sect(7, 'Projekte (Ausgaben gesamt)')}
+  ${sect(4, 'Ausgaben ' + yr, ytd)}${sect(1, 'Einnahmen ' + yr, ytd)}</div>`;
+}
+
+// ---------- Kontoauszug + Abgleich ----------
+const recState = new Map(); // accId -> {ticked:Set, stmt, date}
+export function konto(view, [idS]) {
+  const m = M(), id = +idS, a = m.acc(id);
+  if (!a) { view.innerHTML = '<p>Konto nicht gefunden.</p>'; return; }
+  const money = m.isMoney(id), isAsset = m.clsOf(id) === 5;
+  const led = m.ledgerRaw(id);
+  const bal = m.balance(id);
+  let limit = 200;
+  const rs = recState.get(id);
+  const lastRec = m.meta.recon.filter(r => r.acc === id && r.done).sort((x, y) => x.d < y.d ? -1 : 1).at(-1);
+  view.innerHTML = `<p><a href="#konten">← Konten</a></p>
+  <div class="row between wrap"><div><h1>${h(a.name)}</h1><p class="muted">${h(m.catMap().get(a.cat)?.name)}${a.iban ? ' · ' + h(a.iban) : ''}${a.inactive ? ' · inaktiv' : ''}</p></div>
+    <div class="right"><p class="label">${isAsset ? 'Wert' : 'Saldo'}</p><p class="big ${cls(bal)}">${eur(isAsset ? m.assetValue(id) : bal)}</p></div></div>
+  <div class="row wrap">${money ? `<button id="rec" class="${rs ? 'on' : ''}">${rs ? 'Abgleich läuft' : 'Abgleichen'}</button><a class="btn" href="#import/${id}">Kontoauszug importieren</a>` : ''}
+    ${isAsset ? '<button id="val">Wert erfassen</button>' : ''}<button id="nb">+ Buchung</button></div>
+  ${lastRec ? `<p class="small muted">Zuletzt abgeglichen: ${dDE(lastRec.d)} mit ${eur(lastRec.balance)}</p>` : ''}
+  <div id="recBox"></div><div id="led"></div>`;
+  const drawRec = () => {
+    const st = recState.get(id); const box = $('#recBox');
+    if (!st) { box.innerHTML = ''; return; }
+    const cleared = r2((a.ob || 0) + led.filter(l => m.legStatus(l.tx, id) === 'R' || st.ticked.has(l.tx.id)).reduce((s, l) => s + l.amt, 0));
+    const diff = r2((parseNum(st.stmt) || 0) - cleared);
+    box.innerHTML = `<section class="card rec"><div class="g3"><label>Kontoauszug vom<input type="date" id="rd" value="${st.date}"></label><label>Saldo laut Bank<input id="rb" inputmode="decimal" value="${h(st.stmt)}"></label>
+      <div><p class="label">Abgeglichen</p><p class="mid">${eur(cleared)}</p></div></div>
+      <p>Differenz: <b class="${diff ? 'neg' : 'pos'}">${eur(diff)}</b> ${diff ? '– hake die Buchungen an, die auf dem Auszug stehen.' : '– passt.'}</p>
+      <div class="row"><button class="primary" id="rf" ${diff ? 'disabled' : ''}>Abgleich abschließen</button><button id="rx">Abbrechen</button></div></section>`;
+    $('#rd').onchange = e => { st.date = e.target.value; };
+    $('#rb').onchange = e => { st.stmt = e.target.value; drawRec(); };
+    $('#rx').onclick = () => { recState.delete(id); konto(view, [idS]); };
+    $('#rf').onclick = async () => {
+      const ups = led.filter(l => st.ticked.has(l.tx.id)).map(l => { const t = structuredClone(l.tx); for (const leg of [...t.f, ...t.o]) if (leg[0] === id) leg[2] = 'R'; return t; });
+      if (ups.length) await Vt().saveTx(ups);
+      await Vt().saveMeta(meta => { meta.recon.push({ id: newId('r'), acc: id, d: st.date, balance: parseNum(st.stmt), done: true }); });
+      recState.delete(id); toast('Abgeglichen'); konto(view, [idS]);
+    };
+  };
+  const drawLed = () => {
+    const st = recState.get(id);
+    const rows = led.slice().reverse().filter(l => !st || m.legStatus(l.tx, id) !== 'R').slice(0, limit);
+    $('#led').innerHTML = `<table class="tx stack"><thead><tr>${st ? '<th></th>' : ''}<th>Datum</th><th>Text</th><th>Gegenkonto</th><th class="num">Betrag</th><th class="num">Saldo</th><th></th></tr></thead><tbody>${rows.map(l => {
+      const other = (l.amt < 0 ? l.tx.o : l.tx.f).filter(x => x[0] !== id).map(x => h(m.accName(x[0]))).join(', ');
+      const s = m.legStatus(l.tx, id);
+      return `<tr data-id="${h(l.tx.id)}">${st ? `<td><input type="checkbox" data-tick="${h(l.tx.id)}" ${st.ticked.has(l.tx.id) ? 'checked' : ''} aria-label="abhaken"></td>` : ''}<td>${dDE(l.tx.d)}</td><td>${h(l.tx.t)}${l.tx.docs?.length ? ' <span class="tag">Beleg</span>' : ''}</td><td>${other}</td><td class="num ${cls(l.amt)}">${eur(l.amt)}</td><td class="num">${eur(l.bal)}</td><td>${s === 'R' ? '<span class="ok" title="abgeglichen">✓</span>' : ''}</td></tr>`;
+    }).join('')}</tbody></table>${led.length > limit && !st ? '<button id="more">Weitere anzeigen</button>' : ''}`;
+    $('#more')?.addEventListener('click', () => { limit += 500; drawLed(); });
+  };
+  $('#led').addEventListener('change', e => { const tid = e.target.dataset.tick; if (!tid) return; const st = recState.get(id); e.target.checked ? st.ticked.add(tid) : st.ticked.delete(tid); drawRec(); });
+  bindTxRows($('#led'));
+  $('#rec')?.addEventListener('click', () => { if (!recState.get(id)) recState.set(id, { ticked: new Set(), stmt: '', date: today() }); konto(view, [idS]); });
+  $('#nb').onclick = () => editTx(null, money ? { f: [[id, 0, '']] } : { o: [[id, 0, '']] });
+  $('#val')?.addEventListener('click', () => {
+    const asset = m.meta.assets.find(x => x.acc === id);
+    const d = modal(`<h2>Wert erfassen: ${h(a.name)}</h2><form id="vf"><div class="g2"><label>Datum<input type="date" name="d" value="${today()}"></label><label>Wert<input name="v" inputmode="decimal" required></label></div>
+      ${asset?.values.length ? `<table class="list">${asset.values.slice().reverse().map(v => `<tr><td>${dDE(v.d)}</td><td class="num">${eur(v.amt)}</td></tr>`).join('')}</table>` : ''}
+      <div class="row end"><button class="primary">Speichern</button></div></form>`);
+    $('#vf', d).onsubmit = async e => { e.preventDefault(); const v = parseNum(e.target.v.value), dt = e.target.d.value;
+      await Vt().saveMeta(meta => { let x = meta.assets.find(y => y.acc === id); if (!x) meta.assets.push(x = { acc: id, values: [] }); x.values.push({ d: dt, amt: v }); x.values.sort((p, q) => p.d < q.d ? -1 : 1); });
+      d.close(); toast('Gespeichert'); };
+  });
+  drawRec(); drawLed();
+}

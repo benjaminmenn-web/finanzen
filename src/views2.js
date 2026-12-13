@@ -1,0 +1,337 @@
+// Bank-Import, Budgets, Darlehen, Projekte, Daueraufträge, Auswertung, Belege.
+import { app } from './app.js';
+import { h, $, $$, eur, dDE, monDE, cls, toast, modal, confirmBox, accOptions, parseNum, num2, bars, columns, line } from './ui.js';
+import { today, ym, r2, txAmount, addMonths } from './model.js';
+import { newId } from './vault.js';
+import { loanInfo } from './loans.js';
+import { readStatement, propose, toTx } from './bankimport.js';
+import { categorize, readReceipt } from './ai.js';
+import { editTx, txTable, bindTxRows, bookRecurring, openDoc, REFS } from './views1.js';
+
+const M = () => app.model, Vt = () => app.vault;
+
+// ---------- Bank-Import ----------
+let imp = null; // {acc, rows, file}
+export function bankImport(view, [accS]) {
+  const m = M();
+  const acc = +accS || imp?.acc || m.meta.settings.defaultPay;
+  view.innerHTML = `<h1>Kontoauszug importieren</h1>
+  <section class="card"><p>CSV-Export deiner Bank hochladen (ING: Umsätze → Export → CSV; andere Banken ähnlich). Bereits gebuchte Umsätze werden erkannt und abgehakt, neue Umsätze bekommen einen Kontierungsvorschlag aus deiner Historie und deinen Regeln.</p>
+    <div class="g2"><label>Bankkonto<select id="ia">${accOptions(m, acc, { filter: a => m.isMoney(a.id) })}</select></label>
+    <label class="btn primary">CSV-Datei wählen<input type="file" id="if" accept=".csv,text/csv,.txt" hidden></label></div></section>
+  <div id="ir"></div>`;
+  $('#if').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    let text = await file.text(); if (text.includes('�')) text = new TextDecoder('windows-1252').decode(await file.arrayBuffer());
+    try {
+      const st = readStatement(text);
+      let a = +$('#ia').value;
+      if (st.iban) { const hit = m.meta.accounts.find(x => x.iban && x.iban.replace(/\s/g, '') === st.iban); if (hit) { a = hit.id; $('#ia').value = a; } }
+      if (!a) return toast('Bitte Bankkonto wählen', 'err');
+      imp = { acc: a, rows: propose(m, a, st.rows), file: file.name, bank: st.bank };
+      drawImport();
+    } catch (err) { toast(err.message, 'err'); }
+  };
+  $('#ia').onchange = () => { if (imp) { imp.acc = +$('#ia').value; imp.rows = propose(m, imp.acc, imp.rows); drawImport(); } };
+  if (imp) drawImport();
+}
+function drawImport() {
+  const m = M(), el = $('#ir'); if (!el) return;
+  const rows = imp.rows;
+  const n = k => rows.filter(r => r.action === k).length;
+  const open = rows.filter(r => r.action === 'new' && !r.contra).length;
+  el.innerHTML = `<section class="card"><div class="row between wrap"><p><b>${rows.length}</b> Umsätze · ${n('match')} schon gebucht · ${n('new')} neu${open ? ` (<span class="neg">${open} ohne Konto</span>)` : ''} · ${n('skip')} übersprungen</p>
+    <div class="row">${m.meta.settings.aiKey && open ? '<button id="ai">Offene per KI kontieren</button>' : ''}<button class="primary" id="go">Übernehmen</button></div></div>
+  <table class="tx stack imp"><thead><tr><th>Datum</th><th>Umsatz</th><th class="num">Betrag</th><th>Aktion</th><th>Konto / Text</th></tr></thead><tbody>${rows.map(r => `
+    <tr class="${r.action}"><td>${dDE(r.d)}</td><td>${h(r.payee)}<div class="small muted">${h(r.purpose.slice(0, 120))}</div></td><td class="num ${cls(r.amt)}">${eur(r.amt)}</td>
+    <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
+      ${r.why ? `<div class="small muted">${h(r.why)}</div>` : ''}</td>
+    <td>${r.action === 'match' ? `<span class="small">${dDE(r.match.d)} · ${h(r.match.t)}</span>` : r.action === 'skip' ? '' : `
+      <select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc })}</select>${r.split ? '<span class="tag">aufgeteilt</span>' : ''}
+      <input data-txt="${r.i}" value="${h(r.text)}" placeholder="Buchungstext">
+      <label class="check small"><input type="checkbox" data-rule="${r.i}" ${r.rule ? 'checked' : ''}> als Regel merken</label>`}</td></tr>`).join('')}</tbody></table></section>`;
+  el.onchange = e => {
+    const t = e.target, d = t.dataset;
+    if (d.act) { rows[+d.act].action = t.value; drawImport(); }
+    if (d.con) { rows[+d.con].contra = +t.value || null; rows[+d.con].split = null; }
+    if (d.txt) rows[+d.txt].text = t.value;
+    if (d.rule) rows[+d.rule].rule = t.checked;
+  };
+  $('#ai')?.addEventListener('click', async e => {
+    e.target.disabled = true; e.target.textContent = 'KI arbeitet …';
+    try {
+      const todo = rows.filter(r => r.action === 'new' && !r.contra);
+      const res = await categorize(m.meta.settings, todo, m.activeAccounts().filter(a => !m.isMoney(a.id)));
+      for (const x of res) { const r = todo[x.i]; if (r && m.acc(+x.acc)) { r.contra = +x.acc; r.text = x.text || r.text; r.why = 'KI-Vorschlag'; } }
+      drawImport();
+    } catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+  });
+  $('#go').onclick = async () => {
+    const neu = rows.filter(r => r.action === 'new');
+    if (neu.some(r => !r.contra)) return toast('Bitte allen neuen Umsätzen ein Konto geben (oder überspringen).', 'err');
+    const ups = [];
+    for (const r of rows.filter(r => r.action === 'match')) { const t = structuredClone(r.match); for (const l of [...t.f, ...t.o]) if (l[0] === imp.acc) l[2] = 'R'; t.bank = r.key; ups.push(t); }
+    for (const r of neu) ups.push(toTx(m, imp.acc, r));
+    await Vt().saveTx(ups);
+    const newRules = neu.filter(r => r.rule).map(r => ({ id: newId('rule'), q: (r.payee || r.purpose).slice(0, 40), acc: r.contra, text: r.text, sign: Math.sign(r.amt) }));
+    if (newRules.length) await Vt().saveMeta(meta => { meta.rules = [...(meta.rules || []), ...newRules]; });
+    toast(`${ups.length} Umsätze übernommen`); const acc = imp.acc; imp = null; location.hash = '#konto/' + acc;
+  };
+}
+
+// ---------- Budgets ----------
+let bMon = null;
+export function budgets(view) {
+  const m = M(); bMon = bMon || ym(today());
+  const rows = m.budgetRows(bMon);
+  const tb = r2(rows.reduce((s, r) => s + r.budget, 0)), ts = r2(rows.reduce((s, r) => s + r.spent, 0));
+  const byCat = new Map(); for (const r of rows) { const c = r.cat?.name || ''; if (!byCat.has(c)) byCat.set(c, []); byCat.get(c).push(r); }
+  view.innerHTML = `<div class="row between wrap"><h1>Budgets</h1><div class="row"><button id="pm">‹</button><b>${monDE(bMon, true)}</b><button id="nm">›</button></div></div>
+  <div class="kpis card"><div><p class="label">Budget</p><p class="mid">${eur(tb, true)}</p></div><div><p class="label">Ausgegeben</p><p class="mid ${ts > tb ? 'neg' : ''}">${eur(ts, true)}</p></div><div><p class="label">Verfügbar</p><p class="mid ${cls(tb - ts)}">${eur(tb - ts, true)}</p></div></div>
+  <p class="small muted">Klick auf einen Budgetbetrag zum Ändern (gilt ab diesem Monat). „Jahr“ = Budget seit Januar minus Ausgaben seit Januar.</p>
+  ${[...byCat].map(([c, rs]) => `<section class="card"><h2>${h(c)}</h2><table class="tx stack bud"><thead><tr><th>Konto</th><th class="num">Budget</th><th class="num">Ausgegeben</th><th>Verbrauch</th><th class="num">Ø 3 M</th><th class="num">Ø 12 M</th><th class="num">Jahr</th></tr></thead><tbody>
+  ${rs.map(r => { const p = r.budget ? Math.min(150, r.spent / r.budget * 100) : (r.spent ? 150 : 0); return `<tr><td><a href="#konto/${r.acc.id}">${h(r.acc.name)}</a></td><td class="num"><button class="link" data-b="${r.acc.id}">${r.budget ? eur(r.budget) : '—'}</button></td><td class="num">${eur(r.spent)}</td>
+    <td><span class="meter"><i class="${p > 100 ? 'neg' : p > 85 ? 'warn' : ''}" style="width:${Math.min(100, p)}%"></i></span></td><td class="num">${eur(r.avg3)}</td><td class="num">${eur(r.avg12)}</td><td class="num ${cls(r.ytdLeft)}">${eur(r.ytdLeft)}</td></tr>`; }).join('')}
+  </tbody></table></section>`).join('')}`;
+  $('#pm').onclick = () => { bMon = ym(addMonths(bMon + '-01', -1)); budgets(view); };
+  $('#nm').onclick = () => { bMon = ym(addMonths(bMon + '-01', 1)); budgets(view); };
+  view.onclick = e => {
+    const id = +e.target.dataset.b; if (!id) return;
+    const r = rows.find(x => x.acc.id === id);
+    const d = modal(`<h2>Budget: ${h(r.acc.name)}</h2><form id="bf"><label>Monatsbudget ab ${monDE(bMon, true)}<input name="v" inputmode="decimal" value="${num2(r.budget)}"></label>
+      <p class="small muted">Ø 3 Monate ${eur(r.avg3)} · Ø 6 Monate ${eur(r.avg6)} · Ø 12 Monate ${eur(r.avg12)}</p><div class="row end"><button class="primary">Speichern</button></div></form>`);
+    $('#bf', d).onsubmit = async ev => {
+      ev.preventDefault(); const v = parseNum(ev.target.v.value); const from = bMon + '-01';
+      await Vt().saveMeta(meta => {
+        for (const b of meta.budgets) if (b.acc === id && !b.to) b.to = from;
+        meta.budgets = meta.budgets.filter(b => !(b.acc === id && b.from >= from));
+        meta.budgets.push({ acc: id, amt: v, from, to: null });
+      });
+      d.close(); toast('Budget gespeichert');
+    };
+  };
+}
+
+// ---------- Darlehen ----------
+export function darlehen(view) {
+  const m = M();
+  const list = m.meta.loans.filter(l => !m.acc(l.acc)?.inactive).map(l => ({ l, i: loanInfo(m, l) }));
+  const ins = list.filter(x => x.l.kind === 'in'), outs = list.filter(x => x.l.kind === 'out');
+  const sumRest = r2(ins.reduce((s, x) => s + x.i.rest, 0));
+  view.innerHTML = `<div class="row between"><h1>Darlehen</h1><button id="nl">+ Darlehen</button></div>
+  <div class="kpis card"><div><p class="label">Restschuld gesamt</p><p class="mid">${eur(sumRest, true)}</p></div><div><p class="label">Raten / Monat</p><p class="mid">${eur(ins.reduce((s, x) => s + (x.i.payment || 0), 0), true)}</p></div><div><p class="label">davon Zinsen</p><p class="mid">${eur(ins.reduce((s, x) => s + x.i.zinsNow, 0), true)}</p></div></div>
+  <div class="grid">${ins.map(card).join('')}</div>
+  ${outs.length ? `<h2>Verliehenes Geld</h2><div class="grid">${outs.map(card).join('')}</div>` : ''}
+  <p class="small muted">Restschuld = tatsächlicher Kontostand aus deinen Buchungen. Prognosen rechnen mit gleichbleibender Rate ab heute. Monatliche Raten aus Daueraufträgen werden automatisch in Tilgung und Zinsen aufgeteilt.</p>`;
+  function card({ l, i }) {
+    const fixed = l.fixedUntil ? `<tr><td>Zinsbindung bis</td><td class="num ${i.warn ? 'neg' : ''}">${dDE(l.fixedUntil)} (${i.monthsToFixed} Mon.)</td></tr><tr><td>Restschuld bei Ablauf</td><td class="num"><b>${eur(i.restAtFixed)}</b></td></tr><tr><td>Zinsen bis dahin</td><td class="num">${eur(i.intToFixed)}</td></tr>` : `<tr><td colspan="2"><span class="neg">Zinsbindung fehlt</span> – bitte eintragen</td></tr>`;
+    return `<section class="card loan"><div class="row between"><h2><a href="#konto/${l.acc}">${h(l.name)}</a></h2><button class="link" data-edit="${l.id}">Bearbeiten</button></div>
+    ${l.bank ? `<p class="muted small">${h(l.bank)}</p>` : ''}
+    <p class="big">${eur(i.rest)}</p><p class="label">${l.kind === 'in' ? 'Restschuld' : 'Offen'}</p>
+    <table class="list"><tr><td>Sollzins</td><td class="num">${l.rate != null ? num2(l.rate) + ' %' : '—'}</td></tr>
+    <tr><td>Rate</td><td class="num">${i.payment ? eur(i.payment) : '—'}${i.tilgNow != null && l.rate ? `<div class="small muted">Zins ${eur(i.zinsNow)} · Tilgung ${eur(i.tilgNow)}</div>` : ''}</td></tr>
+    ${l.kind === 'in' ? fixed : ''}
+    ${i.endDate ? `<tr><td>Schuldenfrei (bei gleicher Rate)</td><td class="num">${monDE(i.endDate.slice(0, 7), true)}</td></tr>` : i.never ? '<tr><td colspan="2" class="neg">Rate deckt die Zinsen nicht</td></tr>' : ''}
+    ${i.sonderMax ? `<tr><td>Sondertilgung erlaubt / Jahr</td><td class="num">${eur(i.sonderMax)}</td></tr>` : ''}
+    ${i.kuendigungAb ? `<tr><td>Kündigungsrecht § 489 BGB ab</td><td class="num">${dDE(i.kuendigungAb)}<div class="small muted">Frist 6 Monate</div></td></tr>` : ''}
+    </table>${i.plan.length ? `<details><summary>Tilgungsplan nach Jahren</summary>${planByYear(i.plan, l.fixedUntil)}</details>` : ''}</section>`;
+  }
+  view.onclick = e => { const id = e.target.dataset.edit; if (id) editLoan(m.meta.loans.find(l => String(l.id) === id)); };
+  $('#nl').onclick = () => editLoan(null);
+}
+function planByYear(plan, fixed) {
+  const y = new Map(); for (const r of plan) { const k = r.d.slice(0, 4); const o = y.get(k) || { z: 0, t: 0, rest: 0 }; o.z += r.zins; o.t += r.tilg + r.sonder; o.rest = r.rest; y.set(k, o); }
+  return `<table class="list"><tr><th>Jahr</th><th class="num">Zinsen</th><th class="num">Tilgung</th><th class="num">Rest</th></tr>${[...y].map(([k, o]) => `<tr class="${fixed && k === fixed.slice(0, 4) ? 'hl' : ''}"><td>${k}</td><td class="num">${eur(o.z, true)}</td><td class="num">${eur(o.t, true)}</td><td class="num">${eur(o.rest, true)}</td></tr>`).join('')}</table>`;
+}
+function editLoan(l) {
+  const m = M(), isNew = !l;
+  l = l || { id: Math.max(0, ...m.meta.loans.map(x => +x.id || 0)) + 1, acc: null, name: '', kind: 'in', rate: null, amount: null, start: today(), fixedUntil: null, payment: null, payDay: null, extraPct: null, bank: '', note: '' };
+  const d = modal(`<h2>${isNew ? 'Neues Darlehen' : h(l.name)}</h2><form id="lf">
+    <div class="g2"><label>Bezeichnung<input name="name" value="${h(l.name)}" required></label><label>Bank / Gläubiger<input name="bank" value="${h(l.bank)}"></label></div>
+    <div class="g2"><label>Art<select name="kind"><option value="in"${l.kind === 'in' ? ' selected' : ''}>aufgenommen (ich schulde)</option><option value="out"${l.kind === 'out' ? ' selected' : ''}>verliehen (mir wird geschuldet)</option></select></label>
+    <label>Darlehenskonto<select name="acc">${accOptions(m, l.acc, { filter: a => m.isLoan(a.id), empty: isNew ? '— neues Konto anlegen —' : '— wählen —' })}</select></label></div>
+    <div class="g3"><label>Darlehensbetrag<input name="amount" inputmode="decimal" value="${l.amount ? num2(l.amount) : ''}"></label><label>Auszahlung am<input type="date" name="start" value="${l.start || ''}"></label><label>Sollzins % p. a.<input name="rate" inputmode="decimal" value="${l.rate != null ? num2(l.rate) : ''}"></label></div>
+    <div class="g3"><label>Monatsrate<input name="payment" inputmode="decimal" value="${l.payment ? num2(l.payment) : ''}" placeholder="aus Buchungen"></label><label>Zinsbindung bis<input type="date" name="fixedUntil" value="${l.fixedUntil || ''}"></label><label>Sondertilgung % / Jahr<input name="extraPct" inputmode="decimal" value="${l.extraPct != null ? num2(l.extraPct) : ''}"></label></div>
+    <label>Notiz<input name="note" value="${h(l.note || '')}" placeholder="z. B. Forward-Darlehen angefragt"></label>
+    <div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Speichern</button></div></form>`, { wide: true });
+  $('#lf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    const v = { name: f.name.value.trim(), bank: f.bank.value.trim(), kind: f.kind.value, amount: parseNum(f.amount.value) || null, start: f.start.value || null, rate: f.rate.value ? parseNum(f.rate.value) : null,
+      payment: parseNum(f.payment.value) || null, fixedUntil: f.fixedUntil.value || null, extraPct: f.extraPct.value ? parseNum(f.extraPct.value) : null, note: f.note.value.trim() };
+    let acc = +f.acc.value || null;
+    await Vt().saveMeta(meta => {
+      if (!acc) { const cat = meta.cats.find(c => c.cls === 3 && (v.kind === 'in' ? /aufgenommen/i.test(c.name) : /verliehen/i.test(c.name))) || meta.cats.find(c => c.cls === 3);
+        acc = Math.max(...meta.accounts.map(a => a.id)) + 1; meta.accounts.push({ id: acc, cat: cat.id, name: v.name, inactive: false, ob: v.kind === 'in' ? -(v.amount || 0) : (v.amount || 0), obDate: v.start, iban: '', bic: '' }); }
+      const x = meta.loans.find(y => y.id === l.id);
+      if (x) Object.assign(x, v, { acc }); else meta.loans.push({ ...l, ...v, acc });
+    });
+    d.close(); toast('Gespeichert');
+  };
+}
+
+// ---------- Projekte ----------
+export function projekte(view) {
+  const m = M(); const rows = m.projectRows();
+  const act = rows.filter(r => !r.p.inactive);
+  view.innerHTML = `<div class="row between"><h1>Projekte</h1><button id="np">+ Projekt</button></div>
+  <section class="card">${bars(act.map(r => ({ label: r.p.name, value: r.spent, sub: r.funded ? `von ${eur(r.funded, true)} · Rest <span class="${cls(r.left)}">${eur(r.left, true)}</span>` : '' })), { fmt: x => eur(x, true) })}</section>
+  <table class="tx stack"><thead><tr><th>Projekt</th><th>Start</th><th class="num">Zugeteilt</th><th class="num">Ausgegeben</th><th class="num">Rest</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td><a href="#projekt/${r.p.id}">${h(r.p.name)}</a>${r.p.inactive ? ' <span class="tag">abgeschlossen</span>' : ''}</td><td>${dDE(r.p.start)}</td><td class="num">${eur(r.funded)}</td><td class="num">${eur(r.spent)}</td><td class="num ${cls(r.left)}">${eur(r.left)}</td></tr>`).join('')}
+  </tbody></table>`;
+  $('#np').onclick = () => editProject(null);
+}
+export function projekt(view, [idS]) {
+  const m = M(); const r = m.projectRows().find(x => String(x.p.id) === idS); if (!r) { view.innerHTML = 'Nicht gefunden'; return; }
+  const p = r.p; const led = m.ledgerRaw(p.acc);
+  const byCc = new Map(); for (const l of led) { const k = l.tx.cc || 0; byCc.set(k, r2((byCc.get(k) || 0) + l.amt)); }
+  view.innerHTML = `<p><a href="#projekte">← Projekte</a></p><div class="row between"><h1>${h(p.name)}</h1><button id="ep">Bearbeiten</button></div>
+  <div class="kpis card"><div><p class="label">Zugeteilt</p><p class="mid">${eur(r.funded, true)}</p></div><div><p class="label">Ausgegeben</p><p class="mid">${eur(r.spent, true)}</p></div><div><p class="label">Rest</p><p class="mid ${cls(r.left)}">${eur(r.left, true)}</p></div></div>
+  <div class="grid"><section class="card"><h2>Nach Kostenstelle / Handwerker</h2>${bars([...byCc].map(([k, v]) => ({ label: p.centres.find(c => c.id === k)?.name || 'ohne Zuordnung', value: v })).sort((a, b) => b.value - a.value))}</section>
+  <section class="card"><h2>Mittel zugeteilt</h2><table class="list">${p.funds.map(f => `<tr><td>${dDE(f.d)}</td><td class="num">${eur(f.amt)}</td></tr>`).join('') || '<tr><td class="muted">noch keine</td></tr>'}</table>
+    <form id="ff" class="row"><input type="date" name="d" value="${today()}"><input name="a" inputmode="decimal" placeholder="Betrag" required><button>Zuteilen</button></form></section></div>
+  <h2>Buchungen</h2><div id="pl">${txTable(led.slice().reverse().map(l => l.tx))}</div>`;
+  bindTxRows($('#pl'));
+  $('#ep').onclick = () => editProject(p);
+  $('#ff').onsubmit = async e => { e.preventDefault(); const a = parseNum(e.target.a.value), d = e.target.d.value; await Vt().saveMeta(meta => { meta.projects.find(x => x.id === p.id).funds.push({ d, amt: a }); }); toast('Zugeteilt'); };
+}
+function editProject(p) {
+  const m = M(), isNew = !p;
+  p = p || { id: Math.max(0, ...m.meta.projects.map(x => x.id)) + 1, name: '', start: today(), inactive: false, funds: [], centres: [], fundAcc: null };
+  const d = modal(`<h2>${isNew ? 'Neues Projekt' : h(p.name)}</h2><form id="pf"><div class="g2"><label>Name<input name="name" value="${h(p.name)}" required></label><label>Start<input type="date" name="start" value="${p.start || ''}"></label></div>
+    <label>Finanziert aus<select name="fundAcc">${accOptions(m, p.fundAcc, { filter: a => m.isMoney(a.id), empty: '—' })}</select></label>
+    <label>Kostenstellen / Handwerker (eine pro Zeile)<textarea name="cc" rows="4">${h(p.centres.map(c => c.name).join('\n'))}</textarea></label>
+    <label class="check"><input type="checkbox" name="inactive" ${p.inactive ? 'checked' : ''}> abgeschlossen</label>
+    <div class="row end"><button class="primary">Speichern</button></div></form>`);
+  $('#pf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    const names = f.cc.value.split('\n').map(s => s.trim()).filter(Boolean);
+    await Vt().saveMeta(meta => {
+      let x = meta.projects.find(y => y.id === p.id);
+      if (!x) { const cat = meta.cats.find(c => c.cls === 7); const acc = Math.max(...meta.accounts.map(a => a.id)) + 1; meta.accounts.push({ id: acc, cat: cat.id, name: f.name.value.trim(), inactive: false, ob: 0 }); x = { ...p, acc }; meta.projects.push(x); }
+      let maxId = Math.max(0, ...meta.projects.flatMap(q => q.centres.map(c => c.id)));
+      x.name = f.name.value.trim(); x.start = f.start.value; x.fundAcc = +f.fundAcc.value || null; x.inactive = f.inactive.checked;
+      x.centres = names.map(n => x.centres.find(c => c.name === n) || { id: ++maxId, name: n });
+      const a = meta.accounts.find(a => a.id === x.acc); if (a) { a.name = x.name; a.inactive = x.inactive; }
+    });
+    d.close(); toast('Gespeichert');
+  };
+}
+
+// ---------- Daueraufträge ----------
+export function dauerauftraege(view) {
+  const m = M(); const t = today();
+  const list = [...m.meta.recur].sort((a, b) => (a.paused - b.paused) || (a.next || '9') .localeCompare(b.next || '9'));
+  const perMonth = r => r.period === 'Monat' ? r.amount / r.every : r.period === 'Jahr' ? r.amount / 12 / r.every : r.period === 'Quartal' ? r.amount / 3 / r.every : r.period === 'Woche' ? r.amount * 52 / 12 / r.every : 0;
+  const out = r2(list.filter(r => !r.paused && m.isMoney(r.from) && !m.isMoney(r.to)).reduce((s, r) => s + perMonth(r), 0));
+  const inc = r2(list.filter(r => !r.paused && m.isIncome(r.from)).reduce((s, r) => s + perMonth(r), 0));
+  const due = m.dueRecurring(t);
+  view.innerHTML = `<div class="row between wrap"><h1>Daueraufträge</h1><div class="row">${due.length ? `<button class="primary" id="bd">${due.length} fällige buchen</button>` : ''}<button id="nr">+ Dauerauftrag</button></div></div>
+  <div class="kpis card"><div><p class="label">Feste Ausgaben / Monat</p><p class="mid">${eur(out, true)}</p></div><div><p class="label">Feste Einnahmen / Monat</p><p class="mid pos">${eur(inc, true)}</p></div></div>
+  <table class="tx stack"><thead><tr><th>Nächste</th><th>Text</th><th>Von → An</th><th>Rhythmus</th><th class="num">Betrag</th><th></th></tr></thead><tbody>
+  ${list.map(r => `<tr class="${r.paused ? 'muted' : r.next <= t ? 'due' : ''}"><td>${r.paused ? 'pausiert' : dDE(r.next)}</td><td>${h(r.text)}${r.loan ? ' <span class="tag">Darlehen</span>' : ''}</td><td>${h(m.accName(r.from))} → ${h(m.accName(r.to))}</td><td>${r.every > 1 ? 'alle ' + r.every + ' ' : ''}${h(r.period)}</td><td class="num">${eur(r.amount)}</td>
+    <td class="row"><button class="link" data-book="${h(r.id)}" ${r.paused ? 'disabled' : ''}>buchen</button><button class="link" data-edit="${h(r.id)}">bearbeiten</button></td></tr>`).join('')}</tbody></table>`;
+  $('#bd')?.addEventListener('click', () => bookRecurring(due));
+  $('#nr').onclick = () => editRecur(null);
+  view.onclick = async e => {
+    const b = e.target.dataset.book, ed = e.target.dataset.edit;
+    if (b) { const r = m.meta.recur.find(x => x.id === b); if (r.next <= t) await bookRecurring([r]); else if (await confirmBox(`„${r.text}“ schon jetzt für den ${dDE(r.next)} buchen?`, { ok: 'Buchen' })) await bookOne(r); }
+    if (ed) editRecur(m.meta.recur.find(x => x.id === ed));
+  };
+}
+async function bookOne(r) { // vorzeitig buchen (einen Termin)
+  const m = M(); const { splitPayment } = await import('./loans.js');
+  const loan = r.loan && m.meta.loans.find(l => l.acc === r.to);
+  await Vt().saveTx([{ id: newId('t'), d: r.next, t: r.text, r: r.ref, f: [[r.from, r.amount, '']], o: loan ? splitPayment(m, loan, r.amount) : [[r.to, r.amount, '']], rec: r.id }]);
+  await Vt().saveMeta(meta => { const x = meta.recur.find(y => y.id === r.id); x.last = x.next; x.next = m.nextDate(x); });
+  toast('Gebucht');
+}
+function editRecur(r) {
+  const m = M(), isNew = !r;
+  r = r || { id: newId('r'), from: m.meta.settings.defaultPay, to: null, amount: 0, every: 1, period: 'Monat', next: today(), text: '', ref: 'Lastschrift', paused: false, loan: false };
+  const d = modal(`<h2>${isNew ? 'Neuer Dauerauftrag' : h(r.text)}</h2><form id="rf">
+    <div class="g2"><label>Text<input name="text" value="${h(r.text)}" required></label><label>Betrag<input name="amount" inputmode="decimal" value="${num2(r.amount)}" required></label></div>
+    <div class="g2"><label>Von<select name="from" required>${accOptions(m, r.from)}</select></label><label>An<select name="to" required>${accOptions(m, r.to)}</select></label></div>
+    <div class="g3"><label>Nächster Termin<input type="date" name="next" value="${r.next || ''}" required></label><label>Alle<input name="every" type="number" min="1" value="${r.every}"></label>
+    <label>Rhythmus<select name="period">${['Monat', 'Quartal', 'Jahr', 'Woche', 'Tag'].map(p => `<option${p === r.period ? ' selected' : ''}>${p}</option>`).join('')}</select></label></div>
+    <div class="g2"><label>Art<select name="ref">${REFS.map(x => `<option${x === r.ref ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
+    <div><label class="check"><input type="checkbox" name="loan" ${r.loan ? 'checked' : ''}> Darlehensrate (Zins/Tilgung aufteilen)</label><label class="check"><input type="checkbox" name="paused" ${r.paused ? 'checked' : ''}> pausiert</label></div></div>
+    <div class="row between">${isNew ? '<span></span>' : '<button type="button" class="danger" id="rd">Löschen</button>'}<button class="primary">Speichern</button></div></form>`, { wide: true });
+  $('#rf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    const v = { text: f.text.value.trim(), amount: parseNum(f.amount.value), from: +f.from.value, to: +f.to.value, next: f.next.value, every: +f.every.value || 1, period: f.period.value, ref: f.ref.value, loan: f.loan.checked, paused: f.paused.checked };
+    await Vt().saveMeta(meta => { const x = meta.recur.find(y => y.id === r.id); if (x) Object.assign(x, v); else meta.recur.push({ ...r, ...v }); });
+    d.close(); toast('Gespeichert');
+  };
+  $('#rd', d)?.addEventListener('click', async () => { if (await confirmBox('Dauerauftrag löschen?', { ok: 'Löschen', danger: true })) { await Vt().saveMeta(meta => { meta.recur = meta.recur.filter(y => y.id !== r.id); }); d.close(); } });
+}
+
+// ---------- Auswertung ----------
+let aSel = null;
+export function auswertung(view) {
+  const m = M(); const t = today();
+  aSel = aSel || { from: t.slice(0, 4) + '-01', to: ym(t), cls: 4 };
+  const ms = m.months(12);
+  const sums = ms.map(x => m.monthSummary(x));
+  const years = [...new Set([...m.flows().values()].flatMap(mm => [...mm.keys()].map(k => k.slice(0, 4))))].sort().reverse().slice(0, 8);
+  const ysum = years.map(y => { let inc = 0, exp = 0; for (let i = 1; i <= 12; i++) { const s = m.monthSummary(y + '-' + String(i).padStart(2, '0')); inc += s.inc; exp += s.exp; } return { y, inc: r2(inc), exp: r2(exp) }; });
+  const by = m.spendBy(aSel.cls, aSel.from, aSel.to);
+  const byCat = new Map(); for (const x of by) { const k = x.cat?.name || ''; byCat.set(k, r2((byCat.get(k) || 0) + x.sum)); }
+  const nws = m.months(60).filter((_, i) => i % 2 === 1).map(mo => ({ l: monDE(mo), v: m.netWorth(mo + '-31').total }));
+  view.innerHTML = `<h1>Auswertung</h1>
+  <section class="card"><h2>Einnahmen und Ausgaben, letzte 12 Monate</h2>${columns(ms.map(x => monDE(x)), [{ name: 'Einnahmen', cls: 'pos', values: sums.map(s => s.inc) }, { name: 'Ausgaben', cls: 'neg', values: sums.map(s => s.exp) }])}
+    <p class="small"><span class="key pos"></span> Einnahmen <span class="key neg"></span> Ausgaben · Ø Saldo ${eur(sums.reduce((s, x) => s + x.net, 0) / 12, true)} / Monat</p></section>
+  <section class="card"><div class="row between wrap"><h2>${aSel.cls === 4 ? 'Ausgaben' : 'Einnahmen'} nach Konto</h2>
+    <form class="row wrap" id="af"><select name="cls"><option value="4"${aSel.cls === 4 ? ' selected' : ''}>Ausgaben</option><option value="1"${aSel.cls === 1 ? ' selected' : ''}>Einnahmen</option></select>
+    <input type="month" name="from" value="${aSel.from}"><input type="month" name="to" value="${aSel.to}"></form></div>
+    <p class="mid">${eur(by.reduce((s, x) => s + x.sum, 0), true)}</p>
+    <div class="grid"><div><h3>Nach Kategorie</h3>${bars([...byCat].map(([k, v]) => ({ label: k, value: v })).sort((a, b) => b.value - a.value))}</div>
+    <div><h3>Nach Konto</h3>${bars(by.slice(0, 25).map(x => ({ label: x.acc.name, value: x.sum })))}</div></div></section>
+  <div class="grid"><section class="card"><h2>Jahre im Vergleich</h2><table class="list"><tr><th>Jahr</th><th class="num">Einnahmen</th><th class="num">Ausgaben</th><th class="num">Saldo</th></tr>${ysum.map(y => `<tr><td>${y.y}</td><td class="num">${eur(y.inc, true)}</td><td class="num">${eur(y.exp, true)}</td><td class="num ${cls(y.inc - y.exp)}">${eur(y.inc - y.exp, true)}</td></tr>`).join('')}</table></section>
+  <section class="card"><h2>Spenden je Jahr</h2><table class="list">${m.giftsByYear().slice(0, 8).map(([y, v]) => `<tr><td>${y}</td><td class="num">${eur(v)}</td></tr>`).join('')}</table></section></div>
+  <section class="card"><h2>Nettovermögen, 5 Jahre</h2>${line(nws)}</section>`;
+  $('#af').onchange = e => { const f = e.currentTarget; aSel = { cls: +f.cls.value, from: f.from.value, to: f.to.value }; auswertung(view); };
+}
+
+// ---------- Belege ----------
+export function belege(view) {
+  const m = M();
+  const withDocs = Vt().sortedTx().filter(t => t.docs?.length).slice(0, 200);
+  const inbox = m.meta.inbox || [];
+  view.innerHTML = `<h1>Belege</h1>
+  <section class="card"><h2>Eingang</h2><p>Belege hier sammeln (Fotos, PDFs). Sie werden verschlüsselt gespeichert. Danach einer Buchung zuordnen oder daraus eine neue Buchung machen.</p>
+    <label class="btn primary">Belege hinzufügen<input type="file" id="bf" accept="image/*,application/pdf" multiple hidden></label>
+    <div id="inb">${inbox.length ? `<table class="tx stack"><thead><tr><th>Beleg</th><th>Erkannt</th><th></th></tr></thead><tbody>${inbox.map((x, i) => `<tr><td><a href="#" data-open="${i}">${h(x.file.name)}</a><div class="small muted">${dDE(x.file.at.slice(0, 10))}</div></td>
+      <td>${x.ai ? `${dDE(x.ai.date)} · ${h(x.ai.merchant || '')} · ${eur(x.ai.total)}` : '<span class="muted">–</span>'}</td>
+      <td class="row wrap">${m.meta.settings.aiKey ? `<button class="link" data-ai="${i}">KI lesen</button>` : ''}<button class="link" data-match="${i}">zuordnen</button><button class="link" data-new="${i}">neue Buchung</button><button class="link" data-rm="${i}">×</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Leer.</p>'}</div></section>
+  <h2>Buchungen mit Beleg</h2><div id="bl">${txTable(withDocs)}</div>`;
+  bindTxRows($('#bl'));
+  $('#bf').onchange = async e => {
+    const files = [...e.target.files]; if (!files.length) return;
+    const saved = []; for (const f of files) saved.push({ id: newId('i'), file: await Vt().putFile(f) });
+    await Vt().saveMeta(meta => { meta.inbox = [...(meta.inbox || []), ...saved]; }); toast(saved.length + ' Beleg(e) gespeichert');
+  };
+  view.onclick = async e => {
+    const d = e.target.dataset; const it = inbox[+(d.open ?? d.ai ?? d.match ?? d.new ?? d.rm)];
+    if (!it) return;
+    if (d.open) { e.preventDefault(); openDoc(it.file); }
+    if (d.ai) { e.target.textContent = 'liest …'; try { const ai = await readReceipt(m.meta.settings, await Vt().getFile(it.file), m.accountsOf(4)); await Vt().saveMeta(meta => { meta.inbox.find(x => x.id === it.id).ai = ai; }); } catch (err) { toast(err.message, 'err'); e.target.textContent = 'KI lesen'; } }
+    if (d.rm) { if (await confirmBox('Beleg löschen?', { ok: 'Löschen', danger: true })) { await Vt().delFile(it.file).catch(() => {}); await Vt().saveMeta(meta => { meta.inbox = meta.inbox.filter(x => x.id !== it.id); }); } }
+    if (d.new) {
+      const preset = { docs: [it.file] };
+      if (it.ai) { preset.d = it.ai.date || today(); preset.t = it.ai.merchant || ''; const tot = it.ai.total || 0; preset.f = [[m.meta.settings.defaultPay, tot, '']]; preset.o = (it.ai.split || []).filter(s => m.acc(+s.acc)).map(s => [+s.acc, r2(s.amount), '']); if (!preset.o.length) preset.o = [['', tot, '']]; }
+      await Vt().saveMeta(meta => { meta.inbox = meta.inbox.filter(x => x.id !== it.id); });
+      editTx(null, preset);
+    }
+    if (d.match) {
+      const amt = it.ai?.total, dt = it.ai?.date;
+      const cands = Vt().sortedTx().filter(t => (!amt || Math.abs(txAmount(t) - amt) < 0.01) && (!dt || Math.abs(Date.parse(t.d) - Date.parse(dt)) < 10 * 864e5)).slice(0, 30);
+      const dd = modal(`<h2>Beleg zuordnen</h2><p class="muted">${amt ? 'Passend zu ' + eur(amt) + (dt ? ' um den ' + dDE(dt) : '') : 'Neueste Buchungen'} – auf eine Buchung klicken.</p>${txTable(cands.length ? cands : Vt().sortedTx().slice(0, 30))}`, { wide: true });
+      dd.addEventListener('click', async ev => {
+        const tr = ev.target.closest('tr[data-id]'); if (!tr) return;
+        const t = structuredClone(Vt().tx.get(tr.dataset.id)); t.docs = [...(t.docs || []), it.file];
+        await Vt().saveTx([t]); await Vt().saveMeta(meta => { meta.inbox = meta.inbox.filter(x => x.id !== it.id); });
+        dd.close(); toast('Zugeordnet');
+      });
+    }
+  };
+}

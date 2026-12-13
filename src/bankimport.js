@@ -1,0 +1,121 @@
+// Kontoauszug-Import (CSV) mit automatischer Kontierung.
+// Erkennt ING-CSV und gängige deutsche Bank-CSVs (Sparkasse, Volksbank, DKB, comdirect …) über die Spaltennamen.
+import { norm, addDays, r2 } from './model.js';
+import { newId } from './vault.js';
+
+export function parseCSV(text) {
+  text = text.replace(/^﻿/, '');
+  const lines = text.split(/\r?\n/);
+  const sep = (lines.slice(0, 30).join('\n').match(/;/g) || []).length > (lines.slice(0, 30).join('\n').match(/,/g) || []).length / 2 ? ';' : ',';
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === sep) { row.push(cur); cur = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += c;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.map(r => r.map(s => s.trim()));
+}
+
+const COLS = {
+  date: /^(buchung|buchungstag|buchungsdatum|datum|date)$/i,
+  valuta: /^(valuta|wertstellung|wertstellungsdatum|valutadatum)$/i,
+  payee: /^(auftraggeber\/empfänger|auftraggeber \/ empfänger|beguenstigter\/zahlungspflichtiger|begünstigter\/zahlungspflichtiger|name zahlungsbeteiligter|zahlungsempfänger\*in|empfänger|auftraggeber|name|gegenkonto name)$/i,
+  purpose: /^(verwendungszweck|buchungsdetails|vorgang\/verwendungszweck|beschreibung|text)$/i,
+  type: /^(buchungstext|umsatzart|vorgang|transaktionstyp)$/i,
+  amount: /^(betrag|betrag \(€\)|betrag \(eur\)|umsatz|amount)$/i,
+  credit: /^(haben|eingang|gutschrift)$/i,
+  debit: /^(soll|ausgang|belastung)$/i
+};
+export function parseAmount(s) {
+  if (s == null || s === '') return 0;
+  s = String(s).replace(/[€\sEUR]/g, '');
+  if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+  else s = s.replace(/,/g, '');
+  return Number(s) || 0;
+}
+export function parseDate(s) {
+  let m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/);
+  if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return m[0].slice(0, 10);
+  return null;
+}
+
+// Liefert {bank, iban, rows:[{d, payee, purpose, type, amt}]}
+export function readStatement(text) {
+  const rows = parseCSV(text);
+  let h = -1, map = null;
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
+    const m = {}; rows[i].forEach((c, j) => { for (const [k, re] of Object.entries(COLS)) if (m[k] == null && re.test(c.replace(/"/g, ''))) m[k] = j; });
+    if (m.date != null && (m.amount != null || m.credit != null)) { h = i; map = m; break; }
+  }
+  if (h < 0) throw new Error('Spalten nicht erkannt. Benötigt werden mindestens Datum und Betrag.');
+  let iban = ''; for (const r of rows.slice(0, h)) { const j = r.findIndex(c => /^iban$/i.test(c)); if (j >= 0) iban = (r[j + 1] || '').replace(/\s/g, ''); }
+  const bank = /ing/i.test(rows.slice(0, h).flat().join(' ')) ? 'ING' : 'CSV';
+  const out = [];
+  for (const r of rows.slice(h + 1)) {
+    if (r.length < 3) continue;
+    const d = parseDate(r[map.date] || ''); if (!d) continue;
+    let amt = map.amount != null ? parseAmount(r[map.amount]) : parseAmount(r[map.credit]) - Math.abs(parseAmount(r[map.debit]));
+    if (!amt) continue;
+    out.push({ d, payee: r[map.payee] || '', purpose: r[map.purpose] || '', type: r[map.type] || '', amt: r2(amt) });
+  }
+  return { bank, iban, rows: out };
+}
+
+export function refFromType(type, amt) {
+  const t = (type || '').toLowerCase();
+  if (/lastschrift/.test(t)) return amt < 0 ? 'Lastschrift' : 'Eingang';
+  if (/karte|visa|mastercard|girocard|ec-/.test(t)) return 'Karte';
+  if (/bargeld|geldautomat|auszahlung/.test(t)) return 'Abbuchung';
+  if (/gehalt|lohn|rente|kindergeld/.test(t)) return 'Eingang';
+  if (/dauerauftrag|überweisung|ueberweisung|umbuchung/.test(t)) return amt < 0 ? 'Abbuchung' : 'Eingang';
+  return amt < 0 ? 'Abbuchung' : 'Eingang';
+}
+
+// Vorschläge: 1) schon gebucht? (gleicher Betrag ±4 Tage auf dem Konto, noch nicht abgeglichen)
+//             2) eigene Regeln  3) gleicher Text aus der Historie  4) offen
+export function propose(model, accId, stmtRows) {
+  const ledger = model.ledgerRaw(accId);
+  const used = new Set();
+  const rules = model.meta.rules || [];
+  return stmtRows.map((s, i) => {
+    const key = s.d + '|' + s.amt + '|' + s.payee + '|' + s.purpose;
+    const p = { ...s, i, key, action: 'new', contra: null, text: '', ref: refFromType(s.type, s.amt), match: null, why: '' };
+    // 1) passende vorhandene Buchung
+    const cand = ledger.filter(l => !used.has(l.tx.id) && Math.abs(l.amt - s.amt) < 0.005 && l.tx.d >= addDays(s.d, -5) && l.tx.d <= addDays(s.d, 5) && model.legStatus(l.tx, accId) !== 'R');
+    if (cand.length) {
+      cand.sort((a, b) => Math.abs(Date.parse(a.tx.d) - Date.parse(s.d)) - Math.abs(Date.parse(b.tx.d) - Date.parse(s.d)));
+      p.match = cand[0].tx; used.add(p.match.id); p.action = 'match'; p.why = 'schon gebucht';
+      return p;
+    }
+    const already = ledger.find(l => Math.abs(l.amt - s.amt) < 0.005 && l.tx.d === s.d && l.tx.bank === key);
+    if (already) { p.action = 'skip'; p.why = 'bereits importiert'; return p; }
+    const hay = s.payee + ' ' + s.purpose;
+    const nh = norm(hay);
+    const rule = rules.find(r => r.q && nh.includes(norm(r.q)) && (!r.sign || Math.sign(s.amt) === r.sign));
+    if (rule) { p.contra = rule.acc; p.text = rule.text || cleanPayee(s.payee) || s.purpose.slice(0, 40); p.why = 'Regel „' + rule.q + '“'; if (rule.split) p.split = rule.split; return p; }
+    const e = model.matchBankText(hay);
+    if (e) {
+      const t = e.last; const legs = s.amt < 0 ? t.o : t.f;
+      const other = legs.filter(l => l[0] !== accId);
+      if (other.length === 1) { p.contra = other[0][0]; p.text = t.t; p.ref = t.r || p.ref; p.why = 'wie „' + t.t + '“'; return p; }
+      if (other.length > 1) { const tot = other.reduce((a, l) => a + l[1], 0); p.split = other.map(l => [l[0], l[1] / tot]); p.contra = other[0][0]; p.text = t.t; p.why = 'Aufteilung wie „' + t.t + '“'; return p; }
+    }
+    p.text = cleanPayee(s.payee) || s.purpose.slice(0, 40);
+    return p;
+  });
+}
+export function cleanPayee(s) { return (s || '').replace(/\b(gmbh|ag|kg|se|e\.?v\.?|sagt danke|co\.?)\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 40); }
+
+// Aus einer bestätigten Vorschlagszeile eine Buchung machen
+export function toTx(model, accId, p) {
+  const amt = Math.abs(p.amt);
+  let contra = [[p.contra, amt, '']];
+  if (p.split) { contra = p.split.map(([a, share]) => [a, r2(amt * share), '']); const diff = r2(amt - contra.reduce((s, l) => s + l[1], 0)); contra[0][1] = r2(contra[0][1] + diff); }
+  const own = [[accId, amt, 'R']];
+  return { id: newId('t'), d: p.d, t: p.text, r: p.ref, f: p.amt < 0 ? own : contra, o: p.amt < 0 ? contra : own, bank: p.key, n: [p.payee, p.purpose].filter(Boolean).join(' · ').slice(0, 300) };
+}

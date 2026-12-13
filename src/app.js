@@ -1,0 +1,150 @@
+// Start, Anmeldung, Entsperren, Navigation.
+import { LocalStore, SupabaseStore, device } from './store.js';
+import { createKeyring, unlockWithPass, unlockWithRecovery, verifyKey } from './crypto.js';
+import { Vault } from './vault.js';
+import { Model } from './model.js';
+import { h, $, $$, toast, modal } from './ui.js';
+import { backupDue, backupToFolder } from './backup.js';
+import * as V1 from './views1.js';
+import * as V2 from './views2.js';
+import * as V3 from './views3.js';
+
+export const app = { store: null, vault: null, model: null, user: null, backupNeedsClick: false };
+const root = () => $('#app');
+
+const NAV = [
+  ['start', 'Übersicht', V1.start], ['buchungen', 'Buchungen', V1.buchungen], ['konten', 'Konten', V1.konten],
+  ['import', 'Bank-Import', V2.bankImport], ['budgets', 'Budgets', V2.budgets], ['darlehen', 'Darlehen', V2.darlehen],
+  ['projekte', 'Projekte', V2.projekte], ['dauerauftraege', 'Daueraufträge', V2.dauerauftraege], ['auswertung', 'Auswertung', V2.auswertung],
+  ['belege', 'Belege', V2.belege], ['einstellungen', 'Einstellungen', V3.einstellungen]
+];
+const ROUTES = Object.fromEntries(NAV.map(([k, , f]) => [k, f]));
+ROUTES.konto = V1.konto; ROUTES.projekt = V2.projekt;
+
+// ---------- Start ----------
+async function boot() {
+  const cfg = (window.FINANZ_CONFIG && window.FINANZ_CONFIG.supabaseUrl) ? { mode: 'supabase', url: window.FINANZ_CONFIG.supabaseUrl, key: window.FINANZ_CONFIG.supabaseAnonKey } : await device.get('storeCfg');
+  if (!cfg) return V3.setupStorage(async c => { await device.set('storeCfg', c); boot(); });
+  app.store = await (cfg.mode === 'local' ? new LocalStore() : new SupabaseStore(cfg.url, cfg.key)).init();
+  app.cfg = cfg;
+  const s = await app.store.session();
+  if (!s) return loginScreen();
+  app.user = s.user;
+  await afterLogin();
+}
+
+function loginScreen(msg = '') {
+  root().innerHTML = `<main class="gate"><section class="card">
+    <h1>Finanzen</h1><p class="muted">Anmelden bei deinem eigenen Speicher.</p>
+    ${msg ? `<p class="note">${h(msg)}</p>` : ''}
+    <form id="lf"><label>E-Mail<input type="email" name="email" autocomplete="username" required></label>
+    <label>Passwort<input type="password" name="pw" autocomplete="current-password" required minlength="8"></label>
+    <div class="row"><button class="primary" type="submit">Anmelden</button><button type="button" id="reg">Neu registrieren</button></div></form>
+    <p class="small muted">Das Passwort schützt den Zugang. Deine Daten selbst sind zusätzlich mit deiner Passphrase verschlüsselt.</p>
+    <p class="small"><a href="#" id="chg">Speicherort ändern</a></p></section></main>`;
+  const f = $('#lf');
+  f.onsubmit = async e => { e.preventDefault(); try { await app.store.signIn(f.email.value, f.pw.value); boot(); } catch (err) { toast(err.message, 'err'); } };
+  $('#reg').onclick = async () => {
+    if (!f.reportValidity()) return;
+    try { const r = await app.store.signUp(f.email.value, f.pw.value); if (r.session) boot(); else loginScreen('Fast geschafft: Bitte den Link in der Bestätigungsmail anklicken und dann hier anmelden.'); }
+    catch (err) { toast(err.message, 'err'); }
+  };
+  $('#chg').onclick = async e => { e.preventDefault(); await device.del('storeCfg'); location.reload(); };
+}
+
+async function afterLogin() {
+  const keyring = await app.store.getKeyring();
+  if (!keyring) return V3.createVault(async pass => {
+    const { keyring, dek, recoveryText } = await createKeyring(pass);
+    await V3.showRecovery(recoveryText, true);
+    await app.store.putKeyring(keyring);
+    await device.set('dek:' + app.user.id, dek);
+    openVault(dek);
+  });
+  const remembered = await device.get('dek:' + app.user.id);
+  if (remembered && await verifyKey(keyring, remembered)) return openVault(remembered);
+  unlockScreen(keyring);
+}
+
+function unlockScreen(keyring) {
+  root().innerHTML = `<main class="gate"><section class="card">
+    <h1>Entsperren</h1><p class="muted">Deine Daten sind Ende-zu-Ende-verschlüsselt. Gib deine Passphrase ein.</p>
+    <form id="uf"><label>Passphrase<input type="password" name="p" autocomplete="current-password" required autofocus></label>
+    <label class="check"><input type="checkbox" name="rem" checked> Auf diesem Gerät entsperrt bleiben</label>
+    <div class="row"><button class="primary" type="submit">Entsperren</button></div></form>
+    <details><summary>Passphrase vergessen?</summary><form id="rf"><label>Wiederherstellungsschlüssel<input name="r" autocomplete="off" placeholder="XXXX-XXXX-…"></label><button type="submit">Mit Schlüssel entsperren</button>
+    <p class="small muted">Danach unter Einstellungen eine neue Passphrase setzen.</p></form></details>
+    <p class="small"><a href="#" id="lo">${app.store.kind === 'local' ? 'Speicherort ändern' : 'Abmelden'}</a></p></section></main>`;
+  const go = async (fn, rem) => {
+    const btn = $('button[type=submit]', root()); btn.disabled = true; btn.textContent = 'Prüfe …';
+    try { const dek = await fn(); if (rem) await device.set('dek:' + app.user.id, dek); openVault(dek); }
+    catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.textContent = 'Entsperren'; }
+  };
+  $('#uf').onsubmit = e => { e.preventDefault(); go(() => unlockWithPass(keyring, e.target.p.value), e.target.rem.checked); };
+  $('#rf').onsubmit = e => { e.preventDefault(); go(() => unlockWithRecovery(keyring, e.target.r.value), false); };
+  $('#lo').onclick = async e => { e.preventDefault(); if (app.store.kind === 'local') await device.del('storeCfg'); else await app.store.signOut(); location.reload(); };
+}
+
+export async function lock() { await device.del('dek:' + app.user.id); location.hash = ''; location.reload(); }
+
+async function openVault(dek) {
+  root().innerHTML = `<main class="gate"><section class="card"><h1>Lade Daten …</h1><div class="bar big"><i id="lp" style="width:0"></i></div><p class="muted" id="lm">Entschlüssele auf diesem Gerät</p></section></main>`;
+  app.vault = new Vault(app.store, dek);
+  try { await app.vault.load((d, n) => { const i = $('#lp'); if (i) i.style.width = (d / n * 100) + '%'; }); }
+  catch (e) { console.error(e); root().innerHTML = `<main class="gate"><section class="card"><h1>Fehler beim Laden</h1><p>${h(e.message)}</p><button onclick="location.reload()">Neu laden</button></section></main>`; return; }
+  app.model = new Model(app.vault);
+  if (app.vault.empty) return V3.onboarding();
+  shell();
+  startSync(); autoBackup();
+}
+
+// ---------- Rahmen & Navigation ----------
+export function shell() {
+  root().innerHTML = `<div class="layout">
+    <nav class="side"><a class="brand" href="#start">Finanzen</a>${NAV.map(([k, l]) => `<a href="#${k}" data-k="${k}">${l}</a>`).join('')}
+      <button class="primary add" id="addBtn">+ Buchung</button>
+      <p class="small muted who">${h(app.user.email || '')}<br><a href="#" id="lockBtn">Sperren</a></p></nav>
+    <main id="view" tabindex="-1"></main>
+    <nav class="tabbar"><a href="#start" data-k="start">Übersicht</a><a href="#buchungen" data-k="buchungen">Buchungen</a><button class="fab" id="fab" aria-label="Neue Buchung">+</button><a href="#konten" data-k="konten">Konten</a><a href="#menu" data-k="menu">Mehr</a></nav>
+  </div>`;
+  $('#addBtn').onclick = $('#fab').onclick = () => V1.editTx(null);
+  $('#lockBtn').onclick = e => { e.preventDefault(); lock(); };
+  window.onhashchange = route; route();
+  app.vault.on(() => { clearTimeout(app._rt); app._rt = setTimeout(() => { if (!document.querySelector('dialog')) route(true); }, 50); });
+}
+export function route(keepScroll) {
+  const view = $('#view'); if (!view) return;
+  const [k, ...rest] = (location.hash.slice(1) || 'start').split('/');
+  if (k === 'menu') { $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === 'menu')); return menu(view); }
+  const fn = ROUTES[k] || V1.start;
+  $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === k || (k === 'konto' && a.dataset.k === 'konten') || (k === 'projekt' && a.dataset.k === 'projekte')));
+  const y = window.scrollY;
+  try { fn(view, rest.map(decodeURIComponent)); } catch (e) { console.error(e); view.innerHTML = `<div class="note">Fehler: ${h(e.message)}</div>`; }
+  if (keepScroll === true) window.scrollTo(0, y); else window.scrollTo(0, 0);
+}
+function menu(view) {
+  view.innerHTML = `<h1>Mehr</h1><div class="menu">${NAV.slice(3).map(([k, l]) => `<a href="#${k}">${l}</a>`).join('')}<a href="#" id="lk2">Sperren</a></div>`;
+  $('#lk2').onclick = e => { e.preventDefault(); lock(); };
+}
+
+// ---------- Abgleich zwischen Geräten ----------
+function startSync() {
+  const tick = async () => { if (document.visibilityState !== 'visible' || document.querySelector('dialog')) return; try { await app.vault.sync(); } catch (e) { console.warn('sync', e); } };
+  document.addEventListener('visibilitychange', tick);
+  setInterval(tick, 60000);
+}
+// ---------- Automatisches Backup ----------
+export async function autoBackup() {
+  try {
+    if (!(await backupDue())) return;
+    const r = await backupToFolder(app.store, { interactive: false });
+    if (r.needsClick) { app.backupNeedsClick = true; route(true); }
+    else if (r.ok) toast('Backup gespeichert: ' + r.name);
+  } catch (e) { console.warn('backup', e); }
+}
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+boot();
+
+// Tabellen auf dem Handy: Spaltenüberschrift als Beschriftung je Zelle
+new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')) { let i = 0, p = c; while ((p = p.previousElementSibling)) i += p.colSpan; c.dataset.l = c.closest('table').querySelector('thead tr')?.cells[i]?.textContent || ''; } }).observe(document, { childList: true, subtree: true });

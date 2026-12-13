@@ -1,0 +1,221 @@
+// Einrichtung (Speicherort, Tresor, Wiederherstellungsschlüssel), Erst-Übernahme, Einstellungen.
+import { app, shell, lock, autoBackup } from './app.js';
+import { h, $, $$, eur, dDE, toast, modal, confirmBox, accOptions, parseNum, num2, progressBox } from './ui.js';
+import { device } from './store.js';
+import { rewrapPass, newRecovery } from './crypto.js';
+import { readMoneyPlan } from './mpimport.js';
+import { canPickFolder, pickFolder, folderState, backupToFolder, backupBlob, readBackupFile, restoreBackup, exportCSV, exportJSON, download, stampName } from './backup.js';
+import { today } from './model.js';
+
+const root = () => $('#app');
+const M = () => app.model, Vt = () => app.vault;
+
+// ---------- Speicherort ----------
+export function setupStorage(done) {
+  root().innerHTML = `<main class="gate"><section class="card">
+  <h1>Willkommen</h1><p>Wo sollen deine (verschlüsselten) Daten liegen?</p>
+  <form id="sf"><label class="opt"><input type="radio" name="m" value="supabase" checked> <b>Eigene Cloud (Supabase)</b><span class="small muted">Auf allen Geräten, auch am Handy. Supabase sieht nur verschlüsselte Daten.</span></label>
+  <div id="sbx"><label>Supabase-Projekt-URL<input name="url" placeholder="https://xxxx.supabase.co"></label><label>Anon/Publishable Key<input name="key" placeholder="eyJ… oder sb_publishable_…"></label></div>
+  <label class="opt"><input type="radio" name="m" value="local"> <b>Nur dieses Gerät</b><span class="small muted">Ohne Konto, Daten bleiben in diesem Browser. Zum Ausprobieren oder als Notfall-Lösung mit einem Backup.</span></label>
+  <button class="primary">Weiter</button></form></section></main>`;
+  const f = $('#sf');
+  f.onchange = () => { $('#sbx').hidden = f.m.value !== 'supabase'; };
+  f.onsubmit = e => {
+    e.preventDefault();
+    if (f.m.value === 'local') return done({ mode: 'local' });
+    const url = f.url.value.trim().replace(/\/$/, ''), key = f.key.value.trim();
+    if (!/^https:\/\/.+/.test(url) || key.length < 20) return toast('Bitte URL und Key aus Supabase eintragen (Project Settings → API).', 'err');
+    done({ mode: 'supabase', url, key });
+  };
+}
+
+// ---------- Tresor anlegen ----------
+export function createVault(onPass) {
+  root().innerHTML = `<main class="gate"><section class="card"><h1>Tresor einrichten</h1>
+  <p>Wähle eine <b>Passphrase</b>. Damit werden deine Daten auf deinen Geräten ver- und entschlüsselt. Sie wird nirgends gespeichert oder übertragen.</p>
+  <p class="small muted">Tipp: 4–5 zufällige Wörter, z. B. „Laterne Kiesel Fahrrad Honig Mond“. Mindestens 12 Zeichen.</p>
+  <form id="vf"><label>Passphrase<input type="password" name="a" minlength="12" required autocomplete="new-password"></label>
+  <label>Wiederholen<input type="password" name="b" minlength="12" required autocomplete="new-password"></label>
+  <button class="primary">Tresor anlegen</button></form></section></main>`;
+  $('#vf').onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    if (f.a.value !== f.b.value) return toast('Die Passphrasen stimmen nicht überein.', 'err');
+    f.querySelector('button').disabled = true; f.querySelector('button').textContent = 'Erzeuge Schlüssel …';
+    await onPass(f.a.value);
+  };
+}
+export function showRecovery(text, first) {
+  return new Promise(res => {
+    const d = modal(`<h2>Dein Wiederherstellungsschlüssel</h2>
+    <p>Falls du die Passphrase vergisst, kommst du <b>nur</b> hiermit wieder an deine Daten. Niemand sonst kann helfen – auch kein Support.</p>
+    <p class="reckey">${h(text)}</p>
+    <p>Bitte ausdrucken oder abschreiben und sicher aufbewahren (z. B. bei den Hausunterlagen). Nicht unverschlüsselt in OneDrive oder per Mail ablegen.</p>
+    <div class="row"><button id="cp">Kopieren</button><button id="pr">Drucken</button></div>
+    <label class="check"><input type="checkbox" id="ok"> Ich habe den Schlüssel sicher notiert.</label>
+    <div class="row end"><button class="primary" id="go" disabled>Weiter</button></div>`, { onClose: () => res() });
+    if (first) { d.querySelector('.x').remove(); d.addEventListener('cancel', e => e.preventDefault()); }
+    $('#ok', d).onchange = e => { $('#go', d).disabled = !e.target.checked; };
+    $('#go', d).onclick = () => d.close();
+    $('#cp', d).onclick = async () => { try { await navigator.clipboard.writeText(text); toast('Kopiert'); } catch { toast('Kopieren nicht möglich', 'err'); } };
+    $('#pr', d).onclick = () => { const w = window.open('', '_blank'); if (!w) return toast('Popup blockiert', 'err'); w.document.write(`<title>Wiederherstellungsschlüssel</title><body style="font:16px system-ui;padding:40px"><h1>Finanzen – Wiederherstellungsschlüssel</h1><p>Erstellt am ${new Date().toLocaleDateString('de-DE')}</p><p style="font:600 22px ui-monospace,monospace;letter-spacing:1px;word-break:break-all">${h(text)}</p><p>Damit lassen sich die verschlüsselten Finanzdaten öffnen, wenn die Passphrase vergessen wurde. Sicher aufbewahren.</p></body>`); w.document.close(); w.print(); };
+  });
+}
+
+// ---------- Erst-Einrichtung der Daten ----------
+export function onboarding() {
+  root().innerHTML = `<main class="gate wide"><section class="card"><h1>Daten übernehmen</h1>
+  <div class="choices">
+    <div><h2>Aus MoneyPlan</h2><p>Wähle deine MoneyPlan-Datendatei. Bei dir: <code>C:\\ProgramData\\MoneyPlan\\BenjaminMenndata.accdb</code> (ggf. vorher kopieren, wenn MoneyPlan offen ist). Die Datei wird nur hier im Browser gelesen und verschlüsselt gespeichert.</p>
+      <label class="btn primary">MoneyPlan-Datei wählen<input type="file" id="mp" accept=".accdb,.mdb" hidden></label></div>
+    <div><h2>Aus einem Backup</h2><p>Eine Backup-Datei dieser App wiederherstellen.</p><label class="btn">Backup wählen<input type="file" id="bk" accept=".gz,.json" hidden></label></div>
+    <div><h2>Leer beginnen</h2><p>Mit einem einfachen Kontenplan starten.</p><button id="em">Leer beginnen</button></div>
+  </div></section></main>`;
+  $('#mp').onchange = e => importMoneyPlan(e.target.files[0], true);
+  $('#bk').onchange = e => restoreFlow(e.target.files[0]);
+  $('#em').onclick = async () => { await Vt().replaceAll(emptyMeta(), []); shell(); };
+}
+export async function importMoneyPlan(file, first) {
+  if (!file) return;
+  const p = progressBox('MoneyPlan-Daten übernehmen');
+  try {
+    const { meta, tx, stats } = await readMoneyPlan(file, msg => p.set(0.1, msg));
+    if (!first && Vt().meta) { // eigene Einstellungen & Ergänzungen behalten
+      const old = Vt().meta;
+      meta.settings = { ...meta.settings, ...old.settings };
+      meta.rules = old.rules || []; meta.inbox = old.inbox || [];
+      for (const l of meta.loans) { const o = old.loans.find(x => x.acc === l.acc); if (o) for (const k of ['fixedUntil', 'payment', 'payDay', 'extraPct', 'bank', 'note', 'amount', 'start', 'rate']) if (o[k] != null && o[k] !== '') l[k] = o[k]; }
+      const oldDocs = new Map([...Vt().tx.values()].filter(t => t.docs).map(t => [t.id, t.docs]));
+      for (const t of tx) if (oldDocs.has(t.id)) t.docs = oldDocs.get(t.id);
+    }
+    p.set(0.2, `${stats.tx} Buchungen (${dDE(stats.from)} – ${dDE(stats.to)}), ${stats.accounts} Konten – verschlüssele und speichere …`);
+    await Vt().replaceAll(meta, tx, (d, n) => p.set(0.2 + 0.8 * d / n));
+    p.close(); toast(`${stats.tx} Buchungen übernommen`);
+    location.hash = '#start'; shell(); autoBackup();
+  } catch (e) { p.close(); console.error(e); toast('Übernahme fehlgeschlagen: ' + e.message, 'err'); }
+}
+async function restoreFlow(file) {
+  if (!file) return;
+  try {
+    const bk = await readBackupFile(file);
+    if (!(await confirmBox(`Backup vom ${new Date(bk.created).toLocaleString('de-DE')} wiederherstellen? Alle aktuellen Daten in diesem Speicher werden ersetzt. Danach brauchst du die Passphrase, die zum Zeitpunkt des Backups galt.`, { ok: 'Wiederherstellen', danger: true }))) return;
+    const p = progressBox('Stelle wieder her …');
+    await restoreBackup(app.store, bk, (d, n) => p.set(d / n));
+    await device.del('dek:' + app.user.id);
+    p.close(); location.reload();
+  } catch (e) { toast(e.message, 'err'); }
+}
+function emptyMeta() {
+  const cats = [[1, 1, 'Einnahmen'], [2, 2, 'Bankkonten'], [3, 2, 'Bargeld'], [6, 2, 'Sparkonten'], [7, 3, 'Aufgenommene Darlehen'], [8, 3, 'Verliehenes Geld'], [9, 4, 'Haushalt'], [10, 4, 'Haus & Nebenkosten'], [11, 4, 'Auto'], [12, 4, 'Allgemeine Ausgaben'], [13, 4, 'Spenden & Geschenke'], [14, 5, 'Vermögenswerte'], [21, 7, 'Projekte']]
+    .map(([id, c, name]) => ({ id, cls: c, name, inactive: false, gift: id === 13 }));
+  const acc = [[1, 2, 'Girokonto'], [2, 3, 'Bargeld'], [3, 1, 'Gehalt'], [4, 1, 'Sonstige Einnahmen'], [5, 9, 'Lebensmittel'], [6, 9, 'Drogerie'], [7, 10, 'Strom'], [8, 10, 'Versicherungen'], [9, 11, 'Tanken'], [10, 12, 'Kleidung'], [11, 12, 'Zinsen'], [12, 12, 'Bankgebühren'], [13, 13, 'Spenden']]
+    .map(([id, cat, name]) => ({ id, cat, name, inactive: false, ob: 0 }));
+  return { v: 1, classes: [[1, 'Einnahmen'], [2, 'Geldkonten'], [3, 'Darlehen'], [4, 'Ausgaben'], [5, 'Vermögen'], [6, 'Import'], [7, 'Projekte']].map(([id, name]) => ({ id, name })), cats, accounts: acc, loans: [], recur: [], budgets: [], projects: [], assets: [], recon: [], rules: [], settings: { defaultPay: 1, interestAcc: 11, currency: 'EUR' } };
+}
+
+// ---------- Einstellungen ----------
+export async function einstellungen(view, [sub]) {
+  if (sub === 'konten') return kontenVerwalten(view);
+  const m = M(), s = m.meta.settings;
+  const fs = await folderState();
+  view.innerHTML = `<h1>Einstellungen</h1>
+  <section class="card"><h2>Backup</h2>
+    <p>Backups sind <b>verschlüsselt</b> – du kannst sie bedenkenlos in OneDrive ablegen. Zum Öffnen brauchst du deine Passphrase (bzw. den Wiederherstellungsschlüssel).</p>
+    ${canPickFolder() ? `<p>Automatisch: ${fs.handle ? `Ordner <b>${h(fs.name)}</b>${fs.last ? ', letztes Backup ' + new Date(fs.last).toLocaleString('de-DE') : ', noch kein Backup'}` : '<span class="neg">kein Ordner gewählt</span>'}</p>
+    <p class="small muted">Wähle einen Ordner in deinem OneDrive (z. B. <code>OneDrive\\Finanzen\\Backup</code>). Beim Öffnen der App am PC wird automatisch gesichert, wenn das letzte Backup älter als das Intervall ist. Die letzten ${fs.keep || 30} Backups bleiben erhalten.</p>
+    <div class="row wrap"><button id="pf">${fs.handle ? 'Anderen Ordner wählen' : 'Backup-Ordner wählen'}</button>${fs.handle ? '<button class="primary" id="bn">Jetzt sichern</button>' : ''}
+    <label class="inline">Intervall <select id="bi">${[12, 24, 72, 168].map(x => `<option value="${x}"${x === ((fs.every) || 24) ? ' selected' : ''}>${x < 24 ? x + ' Std.' : x / 24 + ' Tag(e)'}</option>`).join('')}</select></label></div>`
+    : '<p class="muted">Automatische Ordner-Backups gehen in Chrome oder Edge am PC. Hier kannst du ein Backup herunterladen.</p>'}
+    <div class="row wrap"><button id="bd">Backup herunterladen</button><label class="btn">Backup wiederherstellen<input type="file" id="br" accept=".gz,.json" hidden></label></div></section>
+  <section class="card"><h2>Sicherheit</h2>
+    <p>Speicher: <b>${app.store.kind === 'local' ? 'nur dieses Gerät' : 'Supabase'}</b> · ${h(app.user.email || '')}</p>
+    <div class="row wrap"><button id="cp">Passphrase ändern</button><button id="nr">Neuen Wiederherstellungsschlüssel</button><button id="lk">Sperren (Schlüssel auf diesem Gerät vergessen)</button>${app.store.kind !== 'local' ? '<button id="so">Abmelden</button>' : ''}</div></section>
+  <section class="card"><h2>Standardkonten</h2><form id="sd" class="g2">
+    <label>Zahlkonto für neue Buchungen<select name="defaultPay">${accOptions(m, s.defaultPay, { filter: a => m.isMoney(a.id) })}</select></label>
+    <label>Zinskonto für Darlehensraten<select name="interestAcc">${accOptions(m, s.interestAcc, { filter: a => m.isExpense(a.id) })}</select></label></form></section>
+  <section class="card"><h2>Kontierungsregeln</h2><p class="small muted">Entstehen beim Bank-Import („als Regel merken“). Text-Teil → Konto.</p>
+    ${(m.meta.rules || []).length ? `<table class="list">${m.meta.rules.map(r => `<tr><td>„${h(r.q)}“</td><td>${h(m.accName(r.acc))}</td><td>${h(r.text || '')}</td><td><button class="link" data-rr="${h(r.id)}">×</button></td></tr>`).join('')}</table>` : '<p class="muted">Noch keine Regeln.</p>'}</section>
+  <section class="card"><h2>KI (optional)</h2><p>Belege auslesen und unbekannte Bankumsätze kontieren – mit deinem eigenen Anthropic-API-Schlüssel (console.anthropic.com). Gesendet wird nur der jeweilige Beleg bzw. Umsatz und nur, wenn du auf „KI lesen“ bzw. „per KI kontieren“ klickst. Der Schlüssel wird verschlüsselt gespeichert.</p>
+    <form id="ai" class="g2"><label>API-Schlüssel<input name="aiKey" type="password" value="${h(s.aiKey || '')}" placeholder="sk-ant-…" autocomplete="off"></label><label>Modell<input name="aiModel" value="${h(s.aiModel || 'claude-haiku-5-5')}"></label></form></section>
+  <section class="card"><h2>Daten</h2>
+    <div class="row wrap"><a class="btn" href="#einstellungen/konten">Konten & Kategorien verwalten</a><label class="btn">MoneyPlan erneut übernehmen<input type="file" id="mp" accept=".accdb,.mdb" hidden></label></div>
+    <p class="small muted">Erneute Übernahme ersetzt alle Buchungen durch den Stand aus MoneyPlan (z. B. solange du beide Programme parallel nutzt). Deine Darlehensangaben, Regeln, KI-Einstellungen und Belege bleiben erhalten.</p>
+    <div class="row wrap"><button id="ec">Buchungen als CSV (Excel)</button><button id="ej">Alles als JSON</button></div>
+    <p class="small neg">Achtung: CSV/JSON-Exporte sind unverschlüsselt.</p></section>`;
+  $('#pf')?.addEventListener('click', async () => { try { await pickFolder(); toast('Ordner gewählt'); await runBackup(); einstellungen(view, []); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'err'); } });
+  $('#bn')?.addEventListener('click', async () => { await runBackup(); einstellungen(view, []); });
+  $('#bi')?.addEventListener('change', async e => { await device.set('backupEveryH', +e.target.value); toast('Gespeichert'); });
+  $('#bd').onclick = async () => { const p = progressBox('Erstelle Backup …'); try { download(await backupBlob(app.store, { withFiles: true }, (d, n) => p.set(d / n)), stampName('Finanzen-Backup', 'json.gz')); } finally { p.close(); } };
+  $('#br').onchange = e => restoreFlow(e.target.files[0]);
+  $('#lk').onclick = () => lock();
+  $('#so')?.addEventListener('click', async () => { await device.del('dek:' + app.user.id); await app.store.signOut(); location.reload(); });
+  $('#cp').onclick = changePass;
+  $('#nr').onclick = async () => {
+    const d = modal(`<h2>Neuer Wiederherstellungsschlüssel</h2><p>Der alte Schlüssel wird damit ungültig.</p><form id="nf"><label>Aktuelle Passphrase<input type="password" name="p" required></label><div class="row end"><button class="primary">Erzeugen</button></div></form>`);
+    $('#nf', d).onsubmit = async e => { e.preventDefault(); try { const { keyring, recoveryText } = await newRecovery(await app.store.getKeyring(), e.target.p.value); d.close(); await showRecovery(recoveryText, true); await app.store.putKeyring(keyring); toast('Neuer Schlüssel aktiv'); } catch { toast('Passphrase ist falsch.', 'err'); } };
+  };
+  $('#sd').onchange = async e => { const f = e.currentTarget; await Vt().saveMeta(meta => { meta.settings.defaultPay = +f.defaultPay.value || null; meta.settings.interestAcc = +f.interestAcc.value || null; }); toast('Gespeichert'); };
+  $('#ai').onchange = async e => { const f = e.currentTarget; await Vt().saveMeta(meta => { meta.settings.aiKey = f.aiKey.value.trim() || undefined; meta.settings.aiModel = f.aiModel.value.trim() || undefined; }); toast('Gespeichert'); };
+  view.addEventListener('click', async e => { const id = e.target.dataset.rr; if (id) { await Vt().saveMeta(meta => { meta.rules = meta.rules.filter(r => r.id !== id); }); } });
+  $('#mp').onchange = async e => { const f = e.target.files[0]; if (f && await confirmBox('Alle Buchungen durch den Stand aus dieser MoneyPlan-Datei ersetzen?', { ok: 'Übernehmen', danger: true })) importMoneyPlan(f, false); };
+  $('#ec').onclick = () => download(exportCSV(m), stampName('Buchungen', 'csv'));
+  $('#ej').onclick = () => download(exportJSON(Vt()), stampName('Finanzen-Export', 'json'));
+}
+async function runBackup() {
+  const p = progressBox('Sichere in deinen Ordner …');
+  try { const r = await backupToFolder(app.store, { interactive: true }, (d, n) => p.set(d / n)); app.backupNeedsClick = false; toast('Backup gespeichert: ' + r.name); }
+  catch (e) { toast(e.message, 'err'); } finally { p.close(); }
+}
+function changePass() {
+  const d = modal(`<h2>Passphrase ändern</h2><form id="pf"><label>Aktuelle Passphrase<input type="password" name="o" autocomplete="current-password"></label>
+    <details><summary>Aktuelle Passphrase vergessen?</summary><label>Wiederherstellungsschlüssel<input name="r" autocomplete="off"></label></details>
+    <label>Neue Passphrase<input type="password" name="a" minlength="12" required autocomplete="new-password"></label><label>Wiederholen<input type="password" name="b" minlength="12" required autocomplete="new-password"></label>
+    <div class="row end"><button class="primary">Ändern</button></div></form>`);
+  $('#pf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    if (f.a.value !== f.b.value) return toast('Neue Passphrasen stimmen nicht überein.', 'err');
+    try { const kr = await rewrapPass(await app.store.getKeyring(), { oldPass: f.o.value || null, recovery: f.r.value || null }, f.a.value); await app.store.putKeyring(kr); d.close(); toast('Passphrase geändert. Andere Geräte müssen neu entsperrt werden, wenn sie gesperrt sind.'); }
+    catch { toast('Aktuelle Passphrase bzw. Wiederherstellungsschlüssel ist falsch.', 'err'); }
+  };
+}
+
+// ---------- Konten & Kategorien ----------
+function kontenVerwalten(view) {
+  const m = M();
+  const cats = [...m.meta.cats].sort((a, b) => a.cls - b.cls || a.name.localeCompare(b.name, 'de'));
+  view.innerHTML = `<p><a href="#einstellungen">← Einstellungen</a></p><div class="row between"><h1>Konten & Kategorien</h1><div class="row"><button id="nk">+ Kategorie</button><button class="primary" id="na">+ Konto</button></div></div>
+  <label class="check"><input type="checkbox" id="si"> inaktive Konten zeigen</label>
+  ${cats.map(c => `<section class="card"><div class="row between"><h2>${h(c.name)} <span class="small muted">${h(m.meta.classes.find(x => x.id === c.cls)?.name)}</span></h2><button class="link" data-ec="${c.id}">umbenennen</button></div>
+    <table class="list">${m.meta.accounts.filter(a => a.cat === c.id).sort((a, b) => a.name.localeCompare(b.name, 'de')).map(a => `<tr class="${a.inactive ? 'inact' : ''}"><td>${h(a.name)}${a.inactive ? ' <span class="tag">inaktiv</span>' : ''}</td><td class="num">${eur(m.balance(a.id))}</td><td><button class="link" data-ea="${a.id}">bearbeiten</button></td></tr>`).join('')}</table></section>`).join('')}`;
+  const tog = () => view.classList.toggle('showinact', $('#si').checked); $('#si').onchange = tog; tog();
+  $('#na').onclick = () => editAccount(null);
+  $('#nk').onclick = () => editCat(null);
+  view.onclick = e => { if (e.target.dataset.ea) editAccount(m.acc(+e.target.dataset.ea)); if (e.target.dataset.ec) editCat(m.catMap().get(+e.target.dataset.ec)); };
+}
+function editAccount(a) {
+  const m = M(), isNew = !a;
+  a = a || { id: null, cat: null, name: '', inactive: false, ob: 0, obDate: today(), iban: '' };
+  const catOpts = [...m.meta.cats].sort((x, y) => x.cls - y.cls).map(c => `<option value="${c.id}"${c.id === a.cat ? ' selected' : ''}>${h(m.meta.classes.find(x => x.id === c.cls)?.name)} · ${h(c.name)}</option>`).join('');
+  const d = modal(`<h2>${isNew ? 'Neues Konto' : h(a.name)}</h2><form id="af">
+    <div class="g2"><label>Name<input name="name" value="${h(a.name)}" required></label><label>Kategorie<select name="cat" required><option value="">—</option>${catOpts}</select></label></div>
+    <div class="g3"><label>Anfangssaldo<input name="ob" inputmode="decimal" value="${num2(a.ob || 0)}"></label><label>am<input type="date" name="obDate" value="${a.obDate || ''}"></label><label>IBAN<input name="iban" value="${h(a.iban || '')}"></label></div>
+    <label class="check"><input type="checkbox" name="inactive" ${a.inactive ? 'checked' : ''}> inaktiv (ausblenden)</label>
+    <div class="row end"><button class="primary">Speichern</button></div></form>`, { wide: true });
+  $('#af', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    const v = { name: f.name.value.trim(), cat: +f.cat.value, ob: parseNum(f.ob.value) || 0, obDate: f.obDate.value || null, iban: f.iban.value.replace(/\s/g, ''), inactive: f.inactive.checked };
+    if (!v.cat) return toast('Kategorie wählen', 'err');
+    await Vt().saveMeta(meta => { const x = meta.accounts.find(y => y.id === a.id); if (x) Object.assign(x, v, { inactiveDate: v.inactive ? (x.inactiveDate || today()) : null }); else meta.accounts.push({ ...v, id: Math.max(0, ...meta.accounts.map(y => y.id)) + 1 }); });
+    d.close(); toast('Gespeichert');
+  };
+}
+function editCat(c) {
+  const m = M(), isNew = !c;
+  const d = modal(`<h2>${isNew ? 'Neue Kategorie' : 'Kategorie umbenennen'}</h2><form id="cf"><label>Name<input name="name" value="${h(c?.name || '')}" required></label>
+    ${isNew ? `<label>Klasse<select name="cls">${m.meta.classes.map(x => `<option value="${x.id}">${h(x.name)}</option>`).join('')}</select></label>` : ''}
+    <div class="row end"><button class="primary">Speichern</button></div></form>`);
+  $('#cf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    await Vt().saveMeta(meta => { if (c) meta.cats.find(x => x.id === c.id).name = f.name.value.trim(); else meta.cats.push({ id: Math.max(...meta.cats.map(x => x.id)) + 1, cls: +f.cls.value, name: f.name.value.trim(), inactive: false }); });
+    d.close(); toast('Gespeichert');
+  };
+}
