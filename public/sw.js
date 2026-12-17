@@ -15,6 +15,6 @@ self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method === 'POST' && u.pathname.endsWith('/share-target')) { e.respondWith(receiveShare(e.request)); return; }
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
-  // Netzwerk zuerst (immer aktuelle Version), Cache als Rückfall
-  e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(C).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
+  // Netzwerk zuerst (immer aktuelle Version, am Browser-Cache vorbei geprüft), Cache als Rückfall
+  e.respondWith(fetch(u.href, { cache: 'no-cache', credentials: 'same-origin' }).then(r => { const cp = r.clone(); caches.open(C).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
 });

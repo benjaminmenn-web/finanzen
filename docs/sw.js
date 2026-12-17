@@ -1,6 +1,6 @@
 // Service Worker: App-Dateien für schnellen Start und Offline-Ansicht zwischenspeichern.
 // Daten (verschlüsselt) kommen immer direkt aus Supabase und werden nicht hier gecacht.
-const C = 'finanzen-mxs2b0pc';
+const C = 'finanzen-mxs2dwcj';
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon.svg', 'pdf.worker.min.mjs']))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C).map(x => caches.delete(x))))); self.clients.claim(); });
 // „Teilen → Finanzen“: geteilte Belege (PDF/Bild) zwischenspeichern, die App übernimmt sie nach dem Entsperren verschlüsselt
@@ -15,6 +15,6 @@ self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method === 'POST' && u.pathname.endsWith('/share-target')) { e.respondWith(receiveShare(e.request)); return; }
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
-  // Netzwerk zuerst (immer aktuelle Version), Cache als Rückfall
-  e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(C).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
+  // Netzwerk zuerst (immer aktuelle Version, am Browser-Cache vorbei geprüft), Cache als Rückfall
+  e.respondWith(fetch(u.href, { cache: 'no-cache', credentials: 'same-origin' }).then(r => { const cp = r.clone(); caches.open(C).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
 });
