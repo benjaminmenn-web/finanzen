@@ -119,10 +119,12 @@ export function shell() {
 }
 function scopeBar() {
   const el = $('#scopebar'); if (!el) return; const m = app.model;
-  if (!m.hasGmbH) { el.innerHTML = ''; el.hidden = true; return; }
-  el.hidden = false; const sc = m.scope;
-  el.innerHTML = `<div class="seg"><button data-scope="p" class="${sc === 'p' ? 'on' : ''}">Privat</button><button data-scope="g" class="${sc === 'g' ? 'on' : ''}">GmbH</button><button data-scope="all" class="${sc === 'all' ? 'on' : ''}">Gesamt</button></div>`;
-  el.onclick = e => { const s = e.target.dataset.scope; if (s && s !== m.scope) { m.setScope(s); route(true); } };
+  el.hidden = false; const sc = m.scope, lg = lang();
+  // oben: links Privat/GmbH/Gesamt (wenn GmbH vorhanden), rechts Sprachumschalter DE/EN
+  el.innerHTML = `<div class="row between">${m.hasGmbH ? `<div class="seg"><button data-scope="p" class="${sc === 'p' ? 'on' : ''}">Privat</button><button data-scope="g" class="${sc === 'g' ? 'on' : ''}">GmbH</button><button data-scope="all" class="${sc === 'all' ? 'on' : ''}">Gesamt</button></div>` : '<span></span>'}
+    <div class="seg langseg" data-raw title="Sprache / Language"><button data-lang="de" class="${lg === 'de' ? 'on' : ''}">DE</button><button data-lang="en" class="${lg === 'en' ? 'on' : ''}">EN</button></div></div>`;
+  el.onclick = e => { const b = e.target.closest('button'); if (!b) return; const s = b.dataset.scope, l = b.dataset.lang;
+    if (s && s !== m.scope) { m.setScope(s); route(true); } if (l && l !== lang()) setLang(l); };
 }
 export function route(keepScroll) {
   const view = $('#view'); if (!view) return;

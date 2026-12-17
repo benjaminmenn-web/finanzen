@@ -5,7 +5,7 @@ const D = {
   // Navigation & Allgemein
   'Übersicht': 'Overview', 'Buchungen': 'Transactions', 'Konten': 'Accounts', 'Bank-Import': 'Bank import', 'Budgets': 'Budgets', 'Cashflow-Plan': 'Cash flow plan',
   'Darlehen': 'Loans', 'Projekte': 'Projects', 'Daueraufträge': 'Standing orders', 'Auswertung': 'Reports', 'Belege': 'Receipts', 'Einstellungen': 'Settings',
-  'Mehr': 'More', 'Sperren': 'Lock', '+ Buchung': '+ Transaction', 'Finanzen': 'Finances', 'Start': 'Start', 'Nur dieses Gerät': 'This device only',
+  'Mehr': 'More', 'Konto suchen …': 'Search account …', 'Kein Treffer': 'No match', 'Sperren': 'Lock', '+ Buchung': '+ Transaction', 'Finanzen': 'Finances', 'Start': 'Start', 'Nur dieses Gerät': 'This device only',
   'Speichern': 'Save', 'Abbrechen': 'Cancel', 'Löschen': 'Delete', 'Bearbeiten': 'Edit', 'bearbeiten': 'edit', 'Hinzufügen': 'Add', 'Weiter': 'Continue', 'Schließen': 'Close',
   'Gespeichert': 'Saved', 'Gelöscht': 'Deleted', 'Übernehmen': 'Apply', 'Ändern': 'Change', 'Kopieren': 'Copy', 'Kopiert': 'Copied', 'Drucken': 'Print', 'Herunterladen': 'Download',
   'alle': 'all', 'keine': 'none', 'Alle': 'All', 'nur': 'only', 'von': 'of', 'bis': 'to', 'am': 'on', 'Summe': 'Total', 'Name': 'Name', 'Text': 'Text', 'Datum': 'Date', 'Betrag': 'Amount',
@@ -159,7 +159,7 @@ const P = [ // Muster für Texte mit Zahlen/Namen
   [/^Aufteilung stimmt nicht: Von (.+), An (.+), Betrag (.+)$/, 'Split does not add up: from $1, to $2, amount $3'],
   [/^wie „(.+)“$/, 'like “$1”'], [/^Aufteilung wie „(.+)“$/, 'split like “$1”'], [/^Regel „(.+)“$/, 'rule “$1”'],
   [/^alle (\d+) (.+)$/, 'every $1 $2'], [/^„(.+)“ schon jetzt für den (.+) buchen\?$/, 'Book “$1” now for $2?'],
-  [/^(\d+) neu$/, '$1 new'], [/^(\d+) schon gebucht$/, '$1 already booked'],
+  [/^(\d+) neu$/, '$1 new'], [/^(\d+) Treffer – bitte wählen$/, '$1 matches – please choose'], [/^(\d+) schon gebucht$/, '$1 already booked'],
   [/^Passend zu (.+)$/, 'Matching $1'], [/^Neueste Buchungen – auf eine Buchung klicken\.$/, 'Latest transactions – click a transaction.'],
   [/^Ordner (.+), letztes Backup (.+)$/, 'Folder $1, last backup $2'], [/^Wert erfassen: (.+)$/, 'Record value: $1'], [/^Budget (\d{4})$/, 'Budget $1']
 ];

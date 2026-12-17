@@ -112,5 +112,5 @@ table.plan tr.cat td{color:var(--muted);font-size:12px;padding-top:8px}
 table.plan tr.tot th,table.plan tr.tot td{font-weight:700;border-top:2px solid var(--ink)}
 table.plan td.b{font-weight:650}
 .mgrid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}@media(max-width:600px){.mgrid{grid-template-columns:repeat(4,1fr)}}
-#scopebar{position:sticky;top:0;z-index:4;padding:10px clamp(14px,3vw,36px) 0;background:var(--bg)}#scopebar[hidden]{display:none}
+#scopebar{position:sticky;top:0;z-index:4;padding:10px clamp(14px,3vw,36px) 0;background:var(--bg)}#scopebar[hidden]{display:none}.langseg button{min-height:32px;padding:4px 10px;font-size:13px}
 .hero .split{display:flex;gap:18px;flex-wrap:wrap;margin:.2em 0 0}.hero .split span{background:var(--soft);padding:4px 10px;border-radius:8px}
