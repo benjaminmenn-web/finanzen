@@ -1,6 +1,6 @@
 // Bank-Import, Budgets, Darlehen, Projekte, Daueraufträge, Auswertung, Belege.
 import { app } from './app.js';
-import { h, $, $$, eur, dDE, monDE, cls, toast, modal, confirmBox, accOptions, parseNum, num2, bars, columns, line } from './ui.js';
+import { h, $, $$, eur, dDE, monDE, cls, toast, modal, confirmBox, accOptions, pickHtml, bindPick, parseNum, num2, bars, columns, line } from './ui.js';
 import { today, ym, r2, txAmount, addMonths } from './model.js';
 import { newId } from './vault.js';
 import { loanInfo } from './loans.js';
@@ -16,10 +16,10 @@ const M = () => app.model, Vt = () => app.vault;
 let imp = null; // {acc, rows, file}
 export function bankImport(view, [accS]) {
   const m = M();
-  const acc = +accS || imp?.acc || m.meta.settings.defaultPay;
+  const acc = +accS || imp?.acc || m.payAcc();
   view.innerHTML = `<h1>Kontoauszug importieren</h1>
   <section class="card"><p>CSV-Export deiner Bank hochladen (ING: Umsätze → Export → CSV; andere Banken ähnlich). Bereits gebuchte Umsätze werden erkannt und abgehakt, neue Umsätze bekommen einen Kontierungsvorschlag aus deiner Historie und deinen Regeln.</p>
-    <div class="g2"><label>Bankkonto<select id="ia">${accOptions(m, acc, { filter: a => m.isMoney(a.id) })}</select></label>
+    <div class="g2"><label>Bankkonto${pickHtml(`<select id="ia">${accOptions(m, acc, { filter: a => m.isMoney(a.id) })}</select>`)}</label>
     <label class="btn primary">CSV-Datei wählen<input type="file" id="if" accept=".csv,text/csv,.txt" hidden></label></div></section>
   <div id="ir"></div>`;
   $('#if').onchange = async e => {
@@ -34,6 +34,7 @@ export function bankImport(view, [accS]) {
       drawImport();
     } catch (err) { toast(err.message, 'err'); }
   };
+  bindPick(view);
   $('#ia').onchange = () => { if (imp) { imp.acc = +$('#ia').value; imp.rows = propose(m, imp.acc, imp.rows); drawImport(); } };
   if (imp) drawImport();
 }
@@ -49,7 +50,7 @@ function drawImport() {
     <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
       ${r.why ? `<div class="small muted">${h(r.why)}</div>` : ''}</td>
     <td>${r.action === 'match' ? `<span class="small">${dDE(r.match.d)} · ${h(r.match.t)}</span>` : r.action === 'skip' ? '' : `
-      <select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc })}</select>${r.split ? '<span class="tag">aufgeteilt</span>' : ''}
+      ${pickHtml(`<select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc })}</select>`)}${r.split ? '<span class="tag">aufgeteilt</span>' : ''}
       <input data-txt="${r.i}" value="${h(r.text)}" placeholder="Buchungstext">
       <label class="check small"><input type="checkbox" data-rule="${r.i}" ${r.rule ? 'checked' : ''}> als Regel merken</label>`}</td></tr>`).join('')}</tbody></table></section>`;
   el.onchange = e => {
@@ -287,15 +288,16 @@ async function bookOne(r) { // vorzeitig buchen (einen Termin)
 }
 function editRecur(r) {
   const m = M(), isNew = !r;
-  r = r || { id: newId('r'), from: m.meta.settings.defaultPay, to: null, amount: 0, every: 1, period: 'Monat', next: today(), text: '', ref: 'Lastschrift', paused: false, loan: false };
+  r = r || { id: newId('r'), from: m.payAcc(), to: null, amount: 0, every: 1, period: 'Monat', next: today(), text: '', ref: 'Lastschrift', paused: false, loan: false };
   const d = modal(`<h2>${isNew ? 'Neuer Dauerauftrag' : h(r.text)}</h2><form id="rf">
     <div class="g2"><label>Text<input name="text" value="${h(r.text)}" required></label><label>Betrag<input name="amount" inputmode="decimal" value="${num2(r.amount)}" required></label></div>
-    <div class="g2"><label>Von<select name="from" required>${accOptions(m, r.from)}</select></label><label>An<select name="to" required>${accOptions(m, r.to)}</select></label></div>
+    <div class="g2"><label>Von${pickHtml(`<select name="from" required>${accOptions(m, r.from)}</select>`)}</label><label>An${pickHtml(`<select name="to" required>${accOptions(m, r.to)}</select>`)}</label></div>
     <div class="g3"><label>Nächster Termin<input type="date" name="next" value="${r.next || ''}" required></label><label>Alle<input name="every" type="number" min="1" value="${r.every}"></label>
     <label>Rhythmus<select name="period">${['Monat', 'Quartal', 'Jahr', 'Woche', 'Tag'].map(p => `<option${p === r.period ? ' selected' : ''}>${p}</option>`).join('')}</select></label></div>
     <div class="g2"><label>Art<select name="ref">${REFS.map(x => `<option${x === r.ref ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
     <div><label class="check"><input type="checkbox" name="loan" ${r.loan ? 'checked' : ''}> Darlehensrate (Zins/Tilgung aufteilen)</label><label class="check"><input type="checkbox" name="paused" ${r.paused ? 'checked' : ''}> pausiert</label></div></div>
     <div class="row between">${isNew ? '<span></span>' : '<button type="button" class="danger" id="rd">Löschen</button>'}<button class="primary">Speichern</button></div></form>`, { wide: true });
+  bindPick(d);
   $('#rf', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     const v = { text: f.text.value.trim(), amount: parseNum(f.amount.value), from: +f.from.value, to: +f.to.value, next: f.next.value, every: +f.every.value || 1, period: f.period.value, ref: f.ref.value, loan: f.loan.checked, paused: f.paused.checked };
@@ -411,7 +413,7 @@ export function belege(view) {
     if (d.rm) { if (await confirmBox('Beleg löschen?', { ok: 'Löschen', danger: true })) { await Vt().delFile(it.file).catch(() => {}); await Vt().saveMeta(meta => { meta.inbox = meta.inbox.filter(x => x.id !== it.id); }); } }
     if (d.new) {
       const preset = { docs: [it.file], items: it.ai?.items?.map(i => [i.name, i.amt]) };
-      if (it.ai) { preset.d = it.ai.date || today(); preset.t = it.ai.merchant || ''; const tot = it.ai.total || 0; preset.f = [[m.meta.settings.defaultPay, tot, '']]; preset.o = (it.ai.split || []).filter(s => m.acc(+s.acc)).map(s => [+s.acc, r2(s.amount), '']); if (!preset.o.length) preset.o = [['', tot, '']]; }
+      if (it.ai) { preset.d = it.ai.date || today(); preset.t = it.ai.merchant || ''; const tot = it.ai.total || 0; preset.f = [[m.payAcc(), tot, '']]; preset.o = (it.ai.split || []).filter(s => m.acc(+s.acc)).map(s => [+s.acc, r2(s.amount), '']); if (!preset.o.length) preset.o = [['', tot, '']]; }
       await Vt().saveMeta(meta => { meta.inbox = meta.inbox.filter(x => x.id !== it.id); });
       editTx(null, preset);
     }

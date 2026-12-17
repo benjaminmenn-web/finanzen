@@ -101,7 +101,7 @@ export function propose(model, accId, stmtRows) {
     const e = model.matchBankText(hay);
     if (e) {
       const t = e.last; const legs = s.amt < 0 ? t.o : t.f;
-      const other = legs.filter(l => l[0] !== accId);
+      const other = legs.filter(l => l[0] !== accId && !model.acc(l[0])?.inactive);
       if (other.length === 1) { p.contra = other[0][0]; p.text = t.t; p.ref = t.r || p.ref; p.why = 'wie „' + t.t + '“'; return p; }
       if (other.length > 1) { const tot = other.reduce((a, l) => a + l[1], 0); p.split = other.map(l => [l[0], l[1] / tot]); p.contra = other[0][0]; p.text = t.t; p.why = 'Aufteilung wie „' + t.t + '“'; return p; }
     }

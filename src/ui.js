@@ -63,6 +63,7 @@ export function accOptions(model, selected, { filter = () => true, empty = '— 
 // wird er gleich gewählt, Enter wählt den ersten Treffer.
 export const pickHtml = selectHtml => `<div class="pick"><input type="search" class="pickq" placeholder="Konto suchen …" autocomplete="off" enterkeyhint="done" aria-label="Konto suchen">${selectHtml}</div>`;
 export function bindPick(root) {
+  if (root._pick) return; root._pick = true;
   const choose = (sel, opt) => { if (!opt || sel.value === opt.value) return; sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); };
   root.addEventListener('input', e => {
     const q = e.target.closest?.('.pickq'); if (!q) return;

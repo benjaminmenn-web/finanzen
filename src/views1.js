@@ -127,7 +127,7 @@ export function bindTxRows(el) { el.addEventListener('click', e => { const tr = 
 export function editTx(tx, preset = {}) {
   const m = M(), isNew = !tx;
   const settings = m.meta.settings;
-  const t = tx ? structuredClone(tx) : { id: newId('t'), d: today(), t: '', r: 'Karte', f: [[settings.defaultPay || '', 0, '']], o: [['', 0, '']], ...preset };
+  const t = tx ? structuredClone(tx) : { id: newId('t'), d: today(), t: '', r: 'Karte', f: [[m.payAcc() || '', 0, '']], o: [['', 0, '']], ...preset };
   let docs = t.docs ? [...t.docs] : [];
   const pending = [];
   const amt0 = txAmount(t) || '';
@@ -191,8 +191,11 @@ export function editTx(tx, preset = {}) {
   f.t.addEventListener('change', () => { // Vorschlag aus gleichem Text übernehmen
     if (!isNew) return; const last = m.suggestFromText(f.t.value); if (!last) return;
     const a = amount() || txAmount(last), tot = txAmount(last);
-    const scale = legs => legs.map(l => [l[0], r2(l[1] / tot * a), '']);
-    t.f = scale(last.f); t.o = scale(last.o); t.r = last.r; f.r.value = last.r;
+    // Inaktive Konten (z. B. alte Kreditkarte) nicht übernehmen: Zahlkonto bleibt das gewählte, sonst leer zum Auswählen
+    const cur = t.f.length === 1 && t.f[0][0] && !m.acc(t.f[0][0])?.inactive ? t.f[0][0] : m.payAcc();
+    const live = (id, money) => !m.acc(id)?.inactive ? id : money && m.isMoney(id) ? cur : '';
+    const scale = (legs, money) => legs.map(l => [live(l[0], money), r2(l[1] / tot * a), '']);
+    t.f = scale(last.f, true); t.o = scale(last.o, false); t.r = last.r; f.r.value = last.r;
     if (!amount()) f.amt.value = num2(a);
     drawLegs(); fill();
   });
