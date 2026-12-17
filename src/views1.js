@@ -1,6 +1,6 @@
 // Übersicht, Buchungen, Erfassen/Bearbeiten, Konten, Kontoauszug mit Abgleich.
 import { app, autoBackup } from './app.js';
-import { h, $, $$, eur, dDE, monDE, cls, toast, modal, confirmBox, accOptions, parseNum, num2, bars, line } from './ui.js';
+import { h, $, $$, eur, dDE, monDE, cls, toast, modal, confirmBox, accOptions, pickHtml, bindPick, parseNum, num2, bars, line } from './ui.js';
 import { today, ym, r2, txAmount, addMonths } from './model.js';
 import { newId } from './vault.js';
 import { loanInfo, splitPayment } from './loans.js';
@@ -149,7 +149,7 @@ export function editTx(tx, preset = {}) {
       <div class="row"><button type="button" data-close>Abbrechen</button>${isNew ? '<button type="submit" name="again" value="1">Speichern + neu</button>' : ''}<button type="submit" class="primary">Speichern</button></div></div>
   </form>`, { wide: true });
   const f = $('#tf', d);
-  const legHtml = (side, legs) => legs.map((l, i) => `<div class="leg"><select data-s="${side}" data-i="${i}" required>${accOptions(m, l[0] || null)}</select>${legs.length > 1 ? `<input data-a="${side}" data-i="${i}" inputmode="decimal" value="${l[1] ? num2(l[1]) : ''}" placeholder="Betrag"><button type="button" class="link" data-rm="${side}" data-i="${i}">×</button>` : ''}</div>`).join('');
+  const legHtml = (side, legs) => legs.map((l, i) => `<div class="leg">${pickHtml(`<select data-s="${side}" data-i="${i}" required>${accOptions(m, l[0] || null)}</select>`)}${legs.length > 1 ? `<input data-a="${side}" data-i="${i}" inputmode="decimal" value="${l[1] ? num2(l[1]) : ''}" placeholder="Betrag"><button type="button" class="link" data-rm="${side}" data-i="${i}">×</button>` : ''}</div>`).join('');
   const drawLegs = () => { $('#fL', d).innerHTML = legHtml('f', t.f); $('#oL', d).innerHTML = legHtml('o', t.o); check(); cc(); };
   const amount = () => parseNum(f.amt.value);
   const fill = () => { const a = amount(); for (const s of ['f', 'o']) { if (t[s].length === 1) t[s][0][1] = a; else { const rest = r2(a - t[s].slice(1).reduce((x, l) => x + (l[1] || 0), 0)); t[s][0][1] = rest; const inp = $(`input[data-a="${s}"][data-i="0"]`, d); if (inp) inp.value = num2(rest); } } check(); };
@@ -182,9 +182,10 @@ export function editTx(tx, preset = {}) {
     $('#itW', d).hidden = !items.length; if (!items.length) return;
     const unk = items.filter(i => !(m.meta.itemMap || {})[itemKey(i.name)]).length;
     $('#itS', d).textContent = `${items.length} Positionen${unk ? ` · ${unk} neu – bitte Konto prüfen` : ' · alle bekannt'}`;
-    $('#itL', d).innerHTML = `<table class="list">${items.map((i, k) => `<tr><td>${h(i.name)}</td><td class="num">${eur(i.amt)}</td><td><select data-it="${k}">${accOptions(m, i.acc, { filter: a => m.isExpense(a.id) || m.clsOf(a.id) === 7 })}</select></td></tr>`).join('')}</table><p class="small muted">Die App merkt sich die Zuordnung je Artikel für künftige Belege.</p>`;
+    $('#itL', d).innerHTML = `<table class="list">${items.map((i, k) => `<tr><td>${h(i.name)}</td><td class="num">${eur(i.amt)}</td><td>${pickHtml(`<select data-it="${k}">${accOptions(m, i.acc, { filter: a => m.isExpense(a.id) || m.clsOf(a.id) === 7 })}</select>`)}</td></tr>`).join('')}</table><p class="small muted">Die App merkt sich die Zuordnung je Artikel für künftige Belege.</p>`;
   };
   d.addEventListener('change', e => { const k = e.target.dataset.it; if (k != null) { items[+k].acc = +e.target.value || null; applyItems(); } });
+  bindPick(d);
   drawLegs(); drawDocs(); if (items.length) { itemDefaults(); drawItems(); }
   f.amt.addEventListener('input', fill);
   f.t.addEventListener('change', () => { // Vorschlag aus gleichem Text übernehmen

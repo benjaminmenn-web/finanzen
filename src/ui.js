@@ -59,6 +59,36 @@ export function accOptions(model, selected, { filter = () => true, empty = '— 
     .map(([g, { list }]) => `<optgroup label="${h(g)}">${list.sort((a, b) => a.name.localeCompare(b.name, 'de')).map(a => `<option value="${a.id}"${a.id === selected ? ' selected' : ''}>${h(a.name)}${a.inactive ? ' (inaktiv)' : ''}</option>`).join('')}</optgroup>`).join('');
 }
 
+// Kontoauswahl mit Suchfeld: Tippen kürzt die Liste (Konto- oder Gruppenname), bei genau einem Treffer
+// wird er gleich gewählt, Enter wählt den ersten Treffer.
+export const pickHtml = selectHtml => `<div class="pick"><input type="search" class="pickq" placeholder="Konto suchen …" autocomplete="off" enterkeyhint="done" aria-label="Konto suchen">${selectHtml}</div>`;
+export function bindPick(root) {
+  const choose = (sel, opt) => { if (!opt || sel.value === opt.value) return; sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); };
+  root.addEventListener('input', e => {
+    const q = e.target.closest?.('.pickq'); if (!q) return;
+    const sel = q.nextElementSibling; if (!sel || sel.tagName !== 'SELECT') return;
+    if (sel._all == null) sel._all = sel.innerHTML;
+    const cur = sel.value, term = q.value.trim().toLowerCase();
+    if (!term) { sel.innerHTML = sel._all; sel.value = cur; return; }
+    const tmp = document.createElement('select'); tmp.innerHTML = sel._all;
+    let html = ''; const hits = [];
+    for (const g of tmp.children) {
+      if (g.tagName !== 'OPTGROUP') continue;
+      const inGroup = g.label.toLowerCase().includes(term);
+      const opts = [...g.children].filter(o => inGroup || o.textContent.toLowerCase().includes(term));
+      if (opts.length) { html += `<optgroup label="${h(g.label)}">${opts.map(o => o.outerHTML).join('')}</optgroup>`; hits.push(...opts); }
+    }
+    sel.innerHTML = `<option value="">${hits.length ? hits.length + ' Treffer – bitte wählen' : 'Kein Treffer'}</option>` + html;
+    sel.value = hits.some(o => o.value === cur) ? cur : '';
+    if (hits.length === 1) choose(sel, sel.options[1]);
+  });
+  root.addEventListener('keydown', e => {
+    const q = e.target.closest?.('.pickq'); if (!q || e.key !== 'Enter') return;
+    e.preventDefault(); const sel = q.nextElementSibling;
+    if (sel && !sel.value) choose(sel, [...sel.options].find(o => o.value));
+  });
+}
+
 export function bars(rows, { max, fmt = eur } = {}) { // rows: [{label, value, sub?, cls?}]
   const m = max || Math.max(1, ...rows.map(r => Math.abs(r.value)));
   return `<div class="bars">${rows.map(r => `<div class="brow"><span class="bl">${h(r.label)}</span><span class="bt"><i class="${r.cls || ''}" style="width:${Math.min(100, Math.abs(r.value) / m * 100).toFixed(1)}%"></i></span><span class="bv">${fmt(r.value)}</span>${r.sub ? `<span class="bs">${r.sub}</span>` : ''}</div>`).join('')}</div>`;
