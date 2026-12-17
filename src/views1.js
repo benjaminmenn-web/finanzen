@@ -101,12 +101,24 @@ export function buchungen(view) {
   $('#nb').onclick = () => editTx(null);
   draw();
 }
+// Art einer Buchung aus Sicht deines Geldes: −1 Ausgabe (rot), +1 Einnahme oder Erstattung (grün), 0 Umbuchung (neutral).
+// Ausgabe = Geld geht AN ein Ausgaben-/Einnahmenkonto; Erstattung/Einnahme = Geld kommt VON einem solchen Konto.
+export function txSign(m, t) {
+  const pl = id => m.isExpense(id) || m.isIncome(id);
+  const toPL = t.o.some(l => pl(l[0])), fromPL = t.f.some(l => pl(l[0]));
+  return toPL && !fromPL ? -1 : fromPL && !toPL ? 1 : 0;
+}
+
 export function txTable(rows, ownAcc) {
   const m = M();
   return `<table class="tx stack"><thead><tr><th>Datum</th><th>Text</th><th>Von</th><th>An</th><th class="num">Betrag</th></tr></thead><tbody>${rows.map(t => {
     const legs = l => l.map(x => h(m.accName(x[0]))).join(', ');
-    const out = ownAcc && t.f.some(l => l[0] === ownAcc) && !t.o.some(l => l[0] === ownAcc);
-    return `<tr data-id="${h(t.id)}"><td>${dDE(t.d)}</td><td>${h(t.t)}${t.docs?.length ? ' <span class="tag">Beleg</span>' : ''}<div class="small muted">${h(t.r)}</div></td><td>${legs(t.f)}</td><td>${legs(t.o)}</td><td class="num ${out ? 'neg' : ''}">${eur(out ? -txAmount(t) : txAmount(t))}</td></tr>`;
+    const sign = txSign(m, t);
+    // Vorzeichen: bei gefiltertem Geldkonto aus dessen Sicht, sonst Ausgabe minus / Einnahme plus
+    const inF = ownAcc && t.f.some(l => l[0] === ownAcc), inO = ownAcc && t.o.some(l => l[0] === ownAcc);
+    const shown = ownAcc && m.isMoney(ownAcc) && inF !== inO ? (inF ? -1 : 1) : sign;
+    const color = sign < 0 ? 'neg' : sign > 0 ? 'pos' : '';
+    return `<tr data-id="${h(t.id)}"><td>${dDE(t.d)}</td><td>${h(t.t)}${t.docs?.length ? ' <span class="tag">Beleg</span>' : ''}<div class="small muted">${h(t.r)}</div></td><td>${legs(t.f)}</td><td>${legs(t.o)}</td><td class="num ${color}">${shown > 0 ? '+' : ''}${eur(shown < 0 ? -txAmount(t) : txAmount(t))}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
 export function bindTxRows(el) { el.addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr && !e.target.closest('input,a,button')) editTx(Vt().tx.get(tr.dataset.id)); }); }
