@@ -19,6 +19,16 @@ ohne Claude und ohne Firmenkonto. Alle Daten werden **im Browser verschlüsselt*
 - **Übernahme aus MoneyPlan**: liest die MoneyPlan-Datendatei (`.accdb`) direkt im Browser – beliebig oft wiederholbar, solange beide Programme parallel laufen
 - **Backups**: verschlüsselt, automatisch in einen Ordner (z. B. OneDrive), plus Klartext-Export als CSV/JSON
 
+## Haushalt (Putzplan)
+
+Nach dem Entsperren erscheint eine Startseite mit **Finanzen** und **Haushalt**. Der Haushalt-Bereich:
+
+- **Heute**: Routinen (Morgen-/Abendrunde …) zum Abhaken und ein Tagesplan, der die eingestellte Zeit füllt – das Überfälligste zuerst; „Nicht heute“ verschiebt auf morgen
+- **Räume**: alle Aufgaben je Raum mit Frische-Balken; „Räume hinzufügen“ legt typische Aufgaben je Raumtyp an
+- **Tipps/Gewohnheiten**: lernt, an welchen Tagen und wie oft ihr Aufgaben wirklich erledigt, und schlägt passendere Abstände, Wochenend-Aufgaben und Tageszeit vor; zeigt, wer was gemacht hat
+- Ein gemeinsamer Zugang: jedes Handy merkt sich, wer es benutzt
+- Daten liegen verschlüsselt im Tresor-Dokument `home` (`src/haushalt.js`)
+
 ## Sicherheit
 
 | Was | Wie |

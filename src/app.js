@@ -11,6 +11,8 @@ import * as V3 from './views3.js';
 import * as V4 from './views4.js';
 import { takeSharedFiles } from './receipts.js';
 import { startI18n, lang, setLang } from './i18n.js';
+import * as HH from './haushalt.js';
+const L = (de, en) => lang() === 'en' ? en : de;
 
 export const app = { store: null, vault: null, model: null, user: null, backupNeedsClick: false };
 const root = () => $('#app');
@@ -98,47 +100,94 @@ async function openVault(dek) {
   catch (e) { console.error(e); root().innerHTML = `<main class="gate"><section class="card"><h1>Fehler beim Laden</h1><p>${h(e.message)}</p><button onclick="location.reload()">Neu laden</button></section></main>`; return; }
   app.model = new Model(app.vault);
   if (app.vault.empty) return V3.onboarding();
+  await HH.loadWho().catch(() => {});
   shell();
   startSync(); autoBackup(); sharedReceipts();
 }
 
 // ---------- Rahmen & Navigation ----------
 export function shell() {
+  app.section = null;
+  window.onhashchange = route; route();
+  app.vault.on(() => { clearTimeout(app._rt); app._rt = setTimeout(() => { if (!document.querySelector('dialog')) route(true); }, 50); });
+}
+const HOUSE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+const foot = () => `<p class="small muted who">${h(app.user.email || '')}<br><a href="#" id="lockBtn">${L('Sperren', 'Lock')}</a> · <a href="#" id="langBtn" data-raw>${lang() === 'en' ? 'Deutsch' : 'English'}</a></p>`;
+function bindFoot() {
+  $('#lockBtn').onclick = e => { e.preventDefault(); lock(); };
+  $('#langBtn').onclick = e => { e.preventDefault(); setLang(lang() === 'en' ? 'de' : 'en'); };
+}
+// Rahmen je Bereich: Startseite (Auswahl), Finanzen, Haushalt
+function frame(sec) {
+  app.section = sec;
+  if (sec === 'hub') { root().innerHTML = `<main id="view" class="hubpage" tabindex="-1"></main>`; return; }
+  if (sec === 'home') {
+    const nav = HH.NAV.map(([k, de, en]) => `<a href="#haushalt/${k}" data-k="${k}">${L(de, en)}</a>`);
+    const tab = HH.NAV.map(([k, de, en, , sde, sen]) => `<a href="#haushalt/${k}" data-k="${k}">${L(sde || de, sen || en)}</a>`);
+    root().innerHTML = `<div class="layout">
+      <nav class="side" data-raw><a class="small" href="#apps">‹ ${L('Alle Bereiche', 'All areas')}</a><a class="brand" href="#haushalt">${L('Haushalt', 'Household')}</a>${nav.join('')}
+        <button class="primary add" id="addBtn">+ ${L('Aufgabe', 'Task')}</button>${foot()}</nav>
+      <div class="mainwrap"><div id="scopebar"></div><main id="view" tabindex="-1"></main></div>
+      <nav class="tabbar" data-raw>${tab[0]}${tab[1]}<button class="fab" id="fab" aria-label="${L('Neue Aufgabe', 'New task')}">+</button>${tab[2]}${tab[3]}</nav>
+    </div>`;
+    $('#addBtn').onclick = $('#fab').onclick = () => HH.addTask();
+    bindFoot(); return;
+  }
   root().innerHTML = `<div class="layout">
-    <nav class="side"><a class="brand" href="#start">Finanzen</a>${NAV.map(([k, l]) => `<a href="#${k}" data-k="${k}">${l}</a>`).join('')}
-      <button class="primary add" id="addBtn">+ Buchung</button>
-      <p class="small muted who">${h(app.user.email || '')}<br><a href="#" id="lockBtn">Sperren</a> · <a href="#" id="langBtn" data-raw>${lang() === 'en' ? 'Deutsch' : 'English'}</a></p></nav>
+    <nav class="side"><a class="small" href="#apps" data-raw>‹ ${L('Alle Bereiche', 'All areas')}</a><a class="brand" href="#start">Finanzen</a>${NAV.map(([k, l]) => `<a href="#${k}" data-k="${k}">${l}</a>`).join('')}
+      <button class="primary add" id="addBtn">+ Buchung</button>${foot()}</nav>
     <div class="mainwrap"><div id="scopebar"></div><main id="view" tabindex="-1"></main></div>
     <nav class="tabbar"><a href="#start" data-k="start">Übersicht</a><a href="#buchungen" data-k="buchungen">Buchungen</a><button class="fab" id="fab" aria-label="Neue Buchung">+</button><a href="#konten" data-k="konten">Konten</a><a href="#menu" data-k="menu">Mehr</a></nav>
   </div>`;
   $('#addBtn').onclick = $('#fab').onclick = () => V1.editTx(null);
-  $('#lockBtn').onclick = e => { e.preventDefault(); lock(); };
-  $('#langBtn').onclick = e => { e.preventDefault(); setLang(lang() === 'en' ? 'de' : 'en'); };
-  window.onhashchange = route; route();
-  app.vault.on(() => { clearTimeout(app._rt); app._rt = setTimeout(() => { if (!document.querySelector('dialog')) route(true); }, 50); });
+  bindFoot();
+}
+// Startseite: Bereich wählen
+function hub(view) {
+  const lg = lang();
+  view.innerHTML = `<div class="hub" data-raw>
+    <div class="row between"><span class="muted small">${h(app.user.email || '')}</span><div class="seg langseg"><button data-lang="de" class="${lg === 'de' ? 'on' : ''}">DE</button><button data-lang="en" class="${lg === 'en' ? 'on' : ''}">EN</button></div></div>
+    <h1>${L('Was möchtest du öffnen?', 'What would you like to open?')}</h1>
+    <div class="tiles">
+      <a class="tile fin" href="#start"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="12" width="36" height="26" rx="5"/><path d="M6 20h36M14 30h8"/></svg><b>${L('Finanzen', 'Finances')}</b><span>${L('Konten, Buchungen, Budgets, Darlehen', 'Accounts, transactions, budgets, loans')}</span></a>
+      <a class="tile home" href="#haushalt"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 22L24 9l16 13v17H8z"/><path d="M19 39V28h10v11"/></svg><b>${L('Haushalt', 'Household')}</b><span>${h(HH.summary())}</span></a>
+    </div>
+    <p class="small"><a href="#" id="hubLock">${L('Sperren', 'Lock')}</a></p></div>`;
+  view.querySelector('.langseg').onclick = e => { const l = e.target.closest('button')?.dataset.lang; if (l && l !== lang()) setLang(l); };
+  $('#hubLock').onclick = e => { e.preventDefault(); lock(); };
 }
 function scopeBar() {
   const el = $('#scopebar'); if (!el) return; const m = app.model;
   el.hidden = false; const sc = m.scope, lg = lang();
   // oben: links Privat/GmbH/Gesamt (wenn GmbH vorhanden), rechts Sprachumschalter DE/EN
-  el.innerHTML = `<div class="row between">${m.hasGmbH ? `<div class="seg"><button data-scope="p" class="${sc === 'p' ? 'on' : ''}">Privat</button><button data-scope="g" class="${sc === 'g' ? 'on' : ''}">GmbH</button><button data-scope="all" class="${sc === 'all' ? 'on' : ''}">Gesamt</button></div>` : '<span></span>'}
+  const home = `<a class="hubbtn" href="#apps" title="${L('Alle Bereiche', 'All areas')}" aria-label="${L('Alle Bereiche', 'All areas')}">${HOUSE}</a>`;
+  el.innerHTML = `<div class="row between"><div class="row">${home}${app.section === 'fin' && m.hasGmbH ? `<div class="seg"><button data-scope="p" class="${sc === 'p' ? 'on' : ''}">Privat</button><button data-scope="g" class="${sc === 'g' ? 'on' : ''}">GmbH</button><button data-scope="all" class="${sc === 'all' ? 'on' : ''}">Gesamt</button></div>` : ''}</div>
     <div class="seg langseg" data-raw title="Sprache / Language"><button data-lang="de" class="${lg === 'de' ? 'on' : ''}">DE</button><button data-lang="en" class="${lg === 'en' ? 'on' : ''}">EN</button></div></div>`;
   el.onclick = e => { const b = e.target.closest('button'); if (!b) return; const s = b.dataset.scope, l = b.dataset.lang;
     if (s && s !== m.scope) { m.setScope(s); route(true); } if (l && l !== lang()) setLang(l); };
 }
 export function route(keepScroll) {
+  const [k, ...rest] = (location.hash.slice(1) || 'apps').split('/');
+  const sec = k === 'apps' ? 'hub' : k === 'haushalt' ? 'home' : 'fin';
+  if (sec !== app.section) frame(sec);
   const view = $('#view'); if (!view) return;
+  const y = window.scrollY, done = () => { if (keepScroll === true) window.scrollTo(0, y); else window.scrollTo(0, 0); };
+  if (sec === 'hub') { hub(view); return done(); }
   scopeBar();
-  const [k, ...rest] = (location.hash.slice(1) || 'start').split('/');
+  if (sec === 'home') {
+    const sub = HH.ROUTES[rest[0]] ? rest[0] : 'heute';
+    $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === sub));
+    try { HH.ROUTES[sub](view, rest.slice(1)); } catch (e) { console.error(e); view.innerHTML = `<div class="note">Fehler: ${h(e.message)}</div>`; }
+    return done();
+  }
   if (k === 'menu') { $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === 'menu')); return menu(view); }
   const fn = ROUTES[k] || V1.start;
   $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === k || (k === 'konto' && a.dataset.k === 'konten') || (k === 'projekt' && a.dataset.k === 'projekte')));
-  const y = window.scrollY;
   try { fn(view, rest.map(decodeURIComponent)); } catch (e) { console.error(e); view.innerHTML = `<div class="note">Fehler: ${h(e.message)}</div>`; }
-  if (keepScroll === true) window.scrollTo(0, y); else window.scrollTo(0, 0);
+  done();
 }
 function menu(view) {
-  view.innerHTML = `<h1>Mehr</h1><div class="menu">${NAV.slice(3).map(([k, l]) => `<a href="#${k}">${l}</a>`).join('')}<a href="#" id="lg2" data-raw>${lang() === 'en' ? 'Sprache: Deutsch' : 'Language: English'}</a><a href="#" id="lk2">Sperren</a></div>`;
+  view.innerHTML = `<h1>Mehr</h1><div class="menu"><a href="#apps" data-raw>${L('‹ Alle Bereiche (Finanzen, Haushalt)', '‹ All areas (Finances, Household)')}</a>${NAV.slice(3).map(([k, l]) => `<a href="#${k}">${l}</a>`).join('')}<a href="#" id="lg2" data-raw>${lang() === 'en' ? 'Sprache: Deutsch' : 'Language: English'}</a><a href="#" id="lk2">Sperren</a></div>`;
   $('#lg2').onclick = e => { e.preventDefault(); setLang(lang() === 'en' ? 'de' : 'en'); };
   $('#lk2').onclick = e => { e.preventDefault(); lock(); };
 }
@@ -158,7 +207,7 @@ async function sharedReceipts() {
 function startSync() {
   const tick = async () => { if (document.visibilityState !== 'visible' || document.querySelector('dialog')) return; try { await app.vault.sync(); } catch (e) { console.warn('sync', e); } };
   document.addEventListener('visibilitychange', tick);
-  setInterval(tick, 60000);
+  setInterval(tick, 30000);
 }
 // ---------- Automatisches Backup ----------
 export async function autoBackup() {
