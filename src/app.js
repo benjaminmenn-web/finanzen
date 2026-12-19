@@ -1,6 +1,7 @@
 // Start, Anmeldung, Entsperren, Navigation.
 import { LocalStore, SupabaseStore, device } from './store.js';
-import { createKeyring, unlockWithPass, unlockWithRecovery, verifyKey } from './crypto.js';
+import { createKeyring, unlockWithPass, unlockWithRecovery, verifyKey, unlockForWrap, toSession } from './crypto.js';
+import * as BIO from './biolock.js';
 import { Vault } from './vault.js';
 import { Model } from './model.js';
 import { h, $, $$, toast, modal } from './ui.js';
@@ -68,8 +69,57 @@ async function afterLogin() {
     openVault(dek);
   });
   const remembered = await device.get('dek:' + app.user.id);
+  const bio = await BIO.get(app.user.id);
+  if (bio && (bio.mode === 'prf' || remembered)) return bioScreen(keyring, remembered);
   if (remembered && await verifyKey(keyring, remembered)) return openVault(remembered);
   unlockScreen(keyring);
+}
+
+const FP = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6.5 7.5A7 7 0 0 1 19 12v1.5M4.5 11a7.5 7.5 0 0 1 .8-3M5 15.5c.6-1.2 1-2.6 1-4a6 6 0 0 1 .3-1.9M12 11.5v2a10 10 0 0 1-2 6M9 11.5a3 3 0 0 1 6 0V14a14 14 0 0 1-1 5.2M18.6 16.5a19 19 0 0 1-.9 3.5M7.6 19a13 13 0 0 0 1.4-4.5"/></svg>';
+// Entsperren mit Fingerabdruck / Face ID
+function bioScreen(keyring, remembered) {
+  root().innerHTML = `<main class="gate"><section class="card">
+    <h1>Entsperren</h1><p class="muted">Mit Fingerabdruck oder Face ID.</p>
+    <p><button class="primary big bio" id="bioGo" type="button">${FP}<span>Entsperren</span></button></p>
+    <p class="small"><a href="#" id="usePass">Mit Passphrase entsperren</a></p></section></main>`;
+  const btn = $('#bioGo');
+  const go = async quiet => {
+    btn.disabled = true;
+    try {
+      const r = await BIO.unlock(app.user.id);
+      if (r === true) { if (remembered && await verifyKey(keyring, remembered)) return openVault(remembered); throw new Error('Bitte einmal mit Passphrase entsperren.'); }
+      if (!await verifyKey(keyring, r)) throw new Error('Schlüssel passt nicht mehr. Bitte mit Passphrase entsperren.');
+      openVault(r);
+    } catch (e) {
+      btn.disabled = false;
+      if (!quiet) toast(e.name === 'NotAllowedError' ? 'Abgebrochen – erneut tippen oder mit Passphrase entsperren.' : e.message, 'err');
+    }
+  };
+  btn.onclick = () => go(false);
+  $('#usePass').onclick = e => { e.preventDefault(); unlockScreen(keyring); };
+  go(true); // klappt dort, wo der Browser ohne Tippen fragen darf
+}
+// Einrichten aus den Einstellungen / der Startseite (braucht einmal die Passphrase)
+export function bioSetup(done) {
+  const d = modal(`<h2>Mit Fingerabdruck / Face ID entsperren</h2>
+    <p>Auf diesem Gerät öffnet sich die App dann nur noch mit deinem Fingerabdruck oder Face ID. Die Passphrase funktioniert weiterhin als Ersatz.</p>
+    <form id="bf"><label>Passphrase (einmal zur Bestätigung)<input type="password" name="p" required autocomplete="current-password"></label>
+    <div class="row end"><button class="primary" type="submit">Einrichten</button></div></form>`);
+  $('#bf', d).onsubmit = async e => {
+    e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true;
+    try {
+      const dek = await unlockForWrap(await app.store.getKeyring(), e.target.p.value);
+      const mode = await BIO.enable(app.user.id, app.user.email, dek);
+      if (mode === 'gate') await device.set('dek:' + app.user.id, await toSession(dek));
+      app.bio = await BIO.get(app.user.id); d.close();
+      toast(mode === 'prf' ? 'Eingerichtet: Die App öffnet sich jetzt mit Fingerabdruck / Face ID.' : 'Eingerichtet. Hinweis: Dieses Gerät unterstützt nur die einfache Variante (Abfrage vor dem Öffnen).');
+      done && done();
+    } catch (err) { b.disabled = false; toast(err.name === 'NotAllowedError' ? 'Abgebrochen.' : err.message, 'err'); }
+  };
+}
+export async function bioOff(done) {
+  if (!await confirmBox('Fingerabdruck / Face ID auf diesem Gerät ausschalten? Beim nächsten Öffnen fragt die App wieder nach der Passphrase.', { ok: 'Ausschalten' })) return;
+  await BIO.disable(app.user.id); app.bio = null; toast('Ausgeschaltet'); done && done();
 }
 
 function unlockScreen(keyring) {
@@ -77,6 +127,7 @@ function unlockScreen(keyring) {
     <h1>Entsperren</h1><p class="muted">Deine Daten sind Ende-zu-Ende-verschlüsselt. Gib deine Passphrase ein.</p>
     <form id="uf"><label>Passphrase<input type="password" name="p" autocomplete="current-password" required autofocus></label>
     <label class="check"><input type="checkbox" name="rem" checked> Auf diesem Gerät entsperrt bleiben</label>
+    <label class="check" id="bioOpt" hidden><input type="checkbox" name="bio" checked> Künftig mit Fingerabdruck / Face ID entsperren</label>
     <div class="row"><button class="primary" type="submit">Entsperren</button></div></form>
     <details><summary>Passphrase vergessen?</summary><form id="rf"><label>Wiederherstellungsschlüssel<input name="r" autocomplete="off" placeholder="XXXX-XXXX-…"></label><button type="submit">Mit Schlüssel entsperren</button>
     <p class="small muted">Danach unter Einstellungen eine neue Passphrase setzen.</p></form></details>
@@ -86,11 +137,30 @@ function unlockScreen(keyring) {
     try { const dek = await fn(); if (rem) await device.set('dek:' + app.user.id, dek); openVault(dek); }
     catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.textContent = 'Entsperren'; }
   };
-  $('#uf').onsubmit = e => { e.preventDefault(); go(() => unlockWithPass(keyring, e.target.p.value), e.target.rem.checked); };
+  BIO.available().then(ok => { const o = $('#bioOpt'); if (o) o.hidden = !ok; });
+  $('#uf').onsubmit = e => {
+    e.preventDefault(); const f = e.target;
+    if (!f.bio.checked || $('#bioOpt').hidden) return go(() => unlockWithPass(keyring, f.p.value), f.rem.checked);
+    go(async () => {
+      const dek = await unlockForWrap(keyring, f.p.value);
+      try { const mode = await BIO.enable(app.user.id, app.user.email, dek); if (mode === 'gate') await device.set('dek:' + app.user.id, await toSession(dek)); }
+      catch (err) { toast(err.name === 'NotAllowedError' ? 'Fingerabdruck nicht eingerichtet – geht auch später unter Einstellungen.' : err.message, 'err'); if (f.rem.checked) await device.set('dek:' + app.user.id, await toSession(dek)); }
+      return toSession(dek);
+    }, false);
+  };
   $('#rf').onsubmit = e => { e.preventDefault(); go(() => unlockWithRecovery(keyring, e.target.r.value), false); };
   $('#lo').onclick = async e => { e.preventDefault(); if (app.store.kind === 'local') await device.del('storeCfg'); else await app.store.signOut(); location.reload(); };
 }
 
+// Mit Fingerabdruck-Schutz: nach 5 Minuten im Hintergrund wieder sperren
+let hiddenAt = 0, relockOn = false;
+function autoRelock() {
+  if (relockOn) return; relockOn = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (app.bio && hiddenAt && Date.now() - hiddenAt > 5 * 60000) { location.hash = location.hash; location.reload(); }
+  });
+}
 export async function lock() { await device.del('dek:' + app.user.id); location.hash = ''; location.reload(); }
 
 async function openVault(dek) {
@@ -99,6 +169,8 @@ async function openVault(dek) {
   try { await app.vault.load((d, n) => { const i = $('#lp'); if (i) i.style.width = (d / n * 100) + '%'; }); }
   catch (e) { console.error(e); root().innerHTML = `<main class="gate"><section class="card"><h1>Fehler beim Laden</h1><p>${h(e.message)}</p><button onclick="location.reload()">Neu laden</button></section></main>`; return; }
   app.model = new Model(app.vault);
+  app.bio = await BIO.get(app.user.id).catch(() => null);
+  autoRelock();
   if (app.vault.empty) return V3.onboarding();
   await HH.loadWho().catch(() => {});
   shell();
@@ -152,7 +224,9 @@ function hub(view) {
       <a class="tile fin" href="#start"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="12" width="36" height="26" rx="5"/><path d="M6 20h36M14 30h8"/></svg><b>${L('Finanzen', 'Finances')}</b><span>${L('Konten, Buchungen, Budgets, Darlehen', 'Accounts, transactions, budgets, loans')}</span></a>
       <a class="tile home" href="#haushalt"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 22L24 9l16 13v17H8z"/><path d="M19 39V28h10v11"/></svg><b>${L('Haushalt', 'Household')}</b><span>${h(HH.summary())}</span></a>
     </div>
-    <p class="small"><a href="#" id="hubLock">${L('Sperren', 'Lock')}</a></p></div>`;
+    <p class="small"><a href="#" id="hubBio" hidden>${L('Mit Fingerabdruck / Face ID schützen', 'Protect with fingerprint / Face ID')}</a><span id="hubBioSep" hidden> · </span><a href="#" id="hubLock">${L('Sperren', 'Lock')}</a></p></div>`;
+  if (!app.bio) BIO.available().then(ok => { if (ok && $('#hubBio')) { $('#hubBio').hidden = $('#hubBioSep').hidden = false; } });
+  $('#hubBio').onclick = e => { e.preventDefault(); bioSetup(() => route(true)); };
   view.querySelector('.langseg').onclick = e => { const l = e.target.closest('button')?.dataset.lang; if (l && l !== lang()) setLang(l); };
   $('#hubLock').onclick = e => { e.preventDefault(); lock(); };
 }

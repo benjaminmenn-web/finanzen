@@ -58,12 +58,17 @@ export async function createKeyring(pass) {
   keyring.check = await encryptJSON(await toSession(dek), { ok: true }, 'keyring-check');
   return { keyring, dek: await toSession(dek), recoveryText: recoveryToText(recRaw) };
 }
-async function toSession(dek) { // nicht exportierbare Kopie für die laufende Sitzung
+export async function toSession(dek) { // nicht exportierbare Kopie für die laufende Sitzung
   const raw = await subtle.exportKey('raw', dek);
   return subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 export async function unlockWithPass(keyring, pass) {
   try { return await unwrap(keyring.pass, await kekFromPass(pass, b64.dec(keyring.salt), keyring.iter)); }
+  catch { throw new Error('Passphrase ist falsch.'); }
+}
+// Für Fingerabdruck-Einrichtung: exportierbarer Schlüssel, nur kurz im Speicher
+export async function unlockForWrap(keyring, pass) {
+  try { return await unwrap(keyring.pass, await kekFromPass(pass, b64.dec(keyring.salt), keyring.iter), true); }
   catch { throw new Error('Passphrase ist falsch.'); }
 }
 export async function unlockWithRecovery(keyring, txt) {

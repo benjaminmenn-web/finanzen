@@ -1,5 +1,6 @@
 // Einrichtung (Speicherort, Tresor, Wiederherstellungsschlüssel), Erst-Übernahme, Einstellungen.
-import { app, shell, lock, autoBackup } from './app.js';
+import { app, shell, lock, autoBackup, bioSetup, bioOff } from './app.js';
+import * as BIO from './biolock.js';
 import { h, $, $$, eur, dDE, toast, modal, confirmBox, accOptions, parseNum, num2, progressBox } from './ui.js';
 import { device } from './store.js';
 import { rewrapPass, newRecovery } from './crypto.js';
@@ -133,7 +134,8 @@ export async function einstellungen(view, [sub]) {
     <div class="row wrap"><button id="bd">Backup herunterladen</button><label class="btn">Backup wiederherstellen<input type="file" id="br" accept=".gz,.json" hidden></label></div></section>
   <section class="card"><h2>Sicherheit</h2>
     <p>Speicher: <b>${app.store.kind === 'local' ? 'nur dieses Gerät' : 'Supabase'}</b> · ${h(app.user.email || '')}</p>
-    <div class="row wrap"><button id="cp">Passphrase ändern</button><button id="nr">Neuen Wiederherstellungsschlüssel</button><button id="lk">Sperren (Schlüssel auf diesem Gerät vergessen)</button>${app.store.kind !== 'local' ? '<button id="so">Abmelden</button>' : ''}</div></section>
+    <p id="bioLine" class="muted small">Fingerabdruck / Face ID: wird geprüft …</p>
+    <div class="row wrap"><button id="bioBtn" hidden></button><button id="cp">Passphrase ändern</button><button id="nr">Neuen Wiederherstellungsschlüssel</button><button id="lk">Sperren (Schlüssel auf diesem Gerät vergessen)</button>${app.store.kind !== 'local' ? '<button id="so">Abmelden</button>' : ''}</div></section>
   <section class="card"><h2>Standardkonten</h2><form id="sd" class="g2">
     <label>Zahlkonto für neue Buchungen<select name="defaultPay">${accOptions(m, s.defaultPay, { filter: a => m.isMoney(a.id) })}</select></label>
     <label>Zinskonto für Darlehensraten<select name="interestAcc">${accOptions(m, s.interestAcc, { filter: a => m.isExpense(a.id) })}</select></label></form></section>
@@ -155,6 +157,12 @@ export async function einstellungen(view, [sub]) {
   $('#lk').onclick = () => lock();
   $('#so')?.addEventListener('click', async () => { await device.del('dek:' + app.user.id); await app.store.signOut(); location.reload(); });
   $('#cp').onclick = changePass;
+  BIO.available().then(ok => {
+    const line = $('#bioLine'), b = $('#bioBtn'); if (!line) return;
+    if (app.bio) { line.textContent = app.bio.mode === 'prf' ? 'Fingerabdruck / Face ID: an – der Schlüssel auf diesem Gerät ist damit verschlüsselt.' : 'Fingerabdruck / Face ID: an (einfache Variante: Abfrage vor dem Öffnen).'; b.textContent = 'Fingerabdruck / Face ID ausschalten'; b.hidden = false; b.onclick = () => bioOff(() => einstellungen(view, [])); }
+    else if (ok) { line.textContent = 'Fingerabdruck / Face ID: aus. Damit öffnet sich die App auf diesem Gerät nur nach deiner Bestätigung.'; b.textContent = 'Fingerabdruck / Face ID einrichten'; b.className = 'primary'; b.hidden = false; b.onclick = () => bioSetup(() => einstellungen(view, [])); }
+    else line.textContent = 'Fingerabdruck / Face ID: auf diesem Gerät bzw. in diesem Browser nicht verfügbar.';
+  });
   $('#nr').onclick = async () => {
     const d = modal(`<h2>Neuer Wiederherstellungsschlüssel</h2><p>Der alte Schlüssel wird damit ungültig.</p><form id="nf"><label>Aktuelle Passphrase<input type="password" name="p" required></label><div class="row end"><button class="primary">Erzeugen</button></div></form>`);
     $('#nf', d).onsubmit = async e => { e.preventDefault(); try { const { keyring, recoveryText } = await newRecovery(await app.store.getKeyring(), e.target.p.value); d.close(); await showRecovery(recoveryText, true); await app.store.putKeyring(keyring); toast('Neuer Schlüssel aktiv'); } catch { toast('Passphrase ist falsch.', 'err'); } };
