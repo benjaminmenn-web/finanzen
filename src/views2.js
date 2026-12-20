@@ -3,6 +3,7 @@ import { app } from './app.js';
 import { h, $, $$, eur, dDE, monDE, cls, toast, modal, confirmBox, accOptions, pickHtml, bindPick, parseNum, num2, bars, columns, line } from './ui.js';
 import { today, ym, r2, txAmount, addMonths } from './model.js';
 import { newId } from './vault.js';
+import { encryptJSON, decryptJSON } from './crypto.js';
 import { loanInfo } from './loans.js';
 import { readStatement, propose, toTx } from './bankimport.js';
 import { categorize, readReceipt } from './ai.js';
@@ -14,9 +15,31 @@ const M = () => app.model, Vt = () => app.vault;
 
 // ---------- Bank-Import ----------
 let imp = null; // {acc, rows, file}
+// Angefangener Import bleibt auf diesem Gerät erhalten (mit deinem Schlüssel verschlüsselt), bis er übernommen oder verworfen ist
+const DRAFT = 'impDraft';
+async function saveDraft() {
+  try {
+    if (!imp) { localStorage.removeItem(DRAFT); return; }
+    const data = { ...imp, rows: imp.rows.map(r => ({ ...r, match: r.match?.id || null })) };
+    localStorage.setItem(DRAFT, await encryptJSON(Vt().dek, data, DRAFT));
+  } catch (e) { console.warn('Import-Entwurf nicht gespeichert', e); }
+}
+async function loadDraft() {
+  try {
+    const s = localStorage.getItem(DRAFT); if (!s) return null;
+    const d = await decryptJSON(Vt().dek, s, DRAFT);
+    const keys = new Set([...Vt().tx.values()].map(t => t.bank).filter(Boolean));
+    for (const r of d.rows) {
+      r.match = r.match ? Vt().tx.get(r.match) || null : null;
+      if (r.action === 'match' && !r.match) r.action = 'new';
+      if (r.action === 'new' && keys.has(r.key)) { r.action = 'skip'; r.why = 'bereits importiert'; }
+    }
+    return d;
+  } catch { return null; }
+}
 export function bankImport(view, [accS]) {
   const m = M();
-  const acc = +accS || imp?.acc || m.payAcc();
+  const acc = +accS || imp?.acc || m.payAcc(m.scope === 'g' ? 'g' : 'p');
   view.innerHTML = `<h1>Kontoauszug importieren</h1>
   <section class="card"><p>CSV-Export deiner Bank hochladen (ING: Umsätze → Export → CSV; andere Banken ähnlich). Bereits gebuchte Umsätze werden erkannt und abgehakt, neue Umsätze bekommen einen Kontierungsvorschlag aus deiner Historie und deinen Regeln.</p>
     <div class="g2"><label>Bankkonto${pickHtml(`<select id="ia">${accOptions(m, acc, { filter: a => m.isMoney(a.id) })}</select>`)}</label>
@@ -27,24 +50,28 @@ export function bankImport(view, [accS]) {
     let text = await file.text(); if (text.includes('�')) text = new TextDecoder('windows-1252').decode(await file.arrayBuffer());
     try {
       const st = readStatement(text);
-      let a = +$('#ia').value;
-      if (st.iban) { const hit = m.meta.accounts.find(x => x.iban && x.iban.replace(/\s/g, '') === st.iban); if (hit) { a = hit.id; $('#ia').value = a; } }
+      let a = +$('#ia').value, ibanHit = false;
+      if (st.iban) { const hit = m.meta.accounts.find(x => x.iban && x.iban.replace(/\s/g, '') === st.iban); if (hit) { a = hit.id; $('#ia').value = a; ibanHit = true; } }
       if (!a) return toast('Bitte Bankkonto wählen', 'err');
-      imp = { acc: a, rows: propose(m, a, st.rows), file: file.name, bank: st.bank };
-      drawImport();
+      imp = { acc: a, rows: propose(m, a, st.rows), file: file.name, bank: st.bank, iban: st.iban, ibanHit };
+      drawImport(); saveDraft();
     } catch (err) { toast(err.message, 'err'); }
   };
   bindPick(view);
-  $('#ia').onchange = () => { if (imp) { imp.acc = +$('#ia').value; imp.rows = propose(m, imp.acc, imp.rows); drawImport(); } };
+  $('#ia').onchange = () => { if (imp) { imp.acc = +$('#ia').value; imp.ibanHit = imp.ibanHit || false; imp.rows = propose(m, imp.acc, imp.rows); drawImport(); saveDraft(); } };
   if (imp) drawImport();
+  else loadDraft().then(d => { if (d && !imp && $('#ir')) { imp = d; $('#ia').value = imp.acc; drawImport(); toast('Angefangener Import wiederhergestellt'); } });
 }
 function drawImport() {
   const m = M(), el = $('#ir'); if (!el) return;
   const rows = imp.rows;
   const n = k => rows.filter(r => r.action === k).length;
   const open = rows.filter(r => r.action === 'new' && !r.contra).length;
-  el.innerHTML = `<section class="card"><div class="row between wrap"><p><b>${rows.length}</b> Umsätze · ${n('match')} schon gebucht · ${n('new')} neu${open ? ` (<span class="neg">${open} ohne Konto</span>)` : ''} · ${n('skip')} übersprungen</p>
-    <div class="row">${m.meta.settings.aiKey && open ? '<button id="ai">Offene per KI kontieren</button>' : ''}<button class="primary" id="go">Übernehmen</button></div></div>
+  const ia = m.acc(imp.acc);
+  const head = `<div class="note"><b>Import auf: ${h(ia?.name || '?')}${m.hasGmbH ? ' · ' + h(m.entName(m.ent(imp.acc))) : ''}</b>
+    ${imp.iban && !imp.ibanHit ? ` <span>Die IBAN aus der Datei (${h(imp.iban)}) ist keinem Konto zugeordnet – bitte oben prüfen, ob das richtige Bankkonto gewählt ist.</span> <button type="button" id="saveIban">IBAN bei diesem Konto speichern</button>` : ''}</div>`;
+  el.innerHTML = `${head}<section class="card"><div class="row between wrap"><p><b>${rows.length}</b> Umsätze · ${n('match')} schon gebucht · ${n('new')} neu${open ? ` (<span class="neg">${open} ohne Konto</span>)` : ''} · ${n('skip')} übersprungen${open ? '<br><span class="small muted">Umsätze ohne Konto bleiben offen und können später gebucht werden.</span>' : ''}</p>
+    <div class="row"><button id="drop">Import verwerfen</button>${m.meta.settings.aiKey && open ? '<button id="ai">Offene per KI kontieren</button>' : ''}<button class="primary" id="go">Übernehmen</button></div></div>
   <table class="tx stack imp"><thead><tr><th>Datum</th><th>Umsatz</th><th class="num">Betrag</th><th>Aktion</th><th>Konto / Text</th></tr></thead><tbody>${rows.map(r => `
     <tr class="${r.action}"><td>${dDE(r.d)}</td><td>${h(r.payee)}<div class="small muted">${h(r.purpose.slice(0, 120))}</div></td><td class="num ${cls(r.amt)}">${eur(r.amt)}</td>
     <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken (${dDE(r.match.d)})</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
@@ -53,25 +80,35 @@ function drawImport() {
       ${pickHtml(`<select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc && m.sameEnt(a.id, imp.acc) })}</select>`)}${r.split ? '<span class="tag">aufgeteilt</span>' : ''}
       <input data-txt="${r.i}" value="${h(r.text)}" placeholder="Buchungstext">
       <label class="check small"><input type="checkbox" data-rule="${r.i}" ${r.rule ? 'checked' : ''}> als Regel merken</label>`}</td></tr>`).join('')}</tbody></table></section>`;
+  $('#saveIban')?.addEventListener('click', async () => {
+    await Vt().saveMeta(meta => { const x = meta.accounts.find(y => y.id === imp.acc); if (x) x.iban = imp.iban; });
+    imp.ibanHit = true; toast('IBAN gespeichert – künftige Importe wählen das Konto automatisch'); drawImport();
+  });
   el.onchange = e => {
     const t = e.target, d = t.dataset;
     if (d.act) { rows[+d.act].action = t.value; drawImport(); }
     if (d.con) { rows[+d.con].contra = +t.value || null; rows[+d.con].split = null; }
     if (d.txt) rows[+d.txt].text = t.value;
     if (d.rule) rows[+d.rule].rule = t.checked;
+    if (d.act || d.con || d.txt || d.rule) saveDraft();
+  };
+  $('#drop').onclick = async () => {
+    if (!(await confirmBox('Diesen Import verwerfen? Bereits übernommene Umsätze bleiben gebucht.', { ok: 'Verwerfen', danger: true }))) return;
+    imp = null; saveDraft(); el.innerHTML = '';
   };
   $('#ai')?.addEventListener('click', async e => {
     e.target.disabled = true; e.target.textContent = 'KI arbeitet …';
     try {
       const todo = rows.filter(r => r.action === 'new' && !r.contra);
-      const res = await categorize(m.meta.settings, todo, m.activeAccounts().filter(a => !m.isMoney(a.id)));
-      for (const x of res) { const r = todo[x.i]; if (r && m.acc(+x.acc)) { r.contra = +x.acc; r.text = x.text || r.text; r.why = 'KI-Vorschlag'; } }
-      drawImport();
+      const res = await categorize(m.meta.settings, todo, m.activeAccounts().filter(a => !m.isMoney(a.id) && m.sameEnt(a.id, imp.acc)));
+      for (const x of res) { const r = todo[x.i]; if (r && m.acc(+x.acc) && m.sameEnt(+x.acc, imp.acc)) { r.contra = +x.acc; r.text = x.text || r.text; r.why = 'KI-Vorschlag'; } }
+      drawImport(); saveDraft();
     } catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
   });
   $('#go').onclick = async () => {
-    const neu = rows.filter(r => r.action === 'new');
-    if (neu.some(r => !r.contra)) return toast('Bitte allen neuen Umsätzen ein Konto geben (oder überspringen).', 'err');
+    // Übernommen wird, was fertig ist; Umsätze ohne Konto bleiben im Import offen
+    const neu = rows.filter(r => r.action === 'new' && r.contra), rest = rows.filter(r => r.action === 'new' && !r.contra);
+    if (!neu.length && !rows.some(r => r.action === 'match')) return toast('Noch nichts zu übernehmen: gib Umsätzen ein Konto oder hake gebuchte ab.', 'err');
     const ups = [];
     for (const r of rows.filter(r => r.action === 'match')) { const t = structuredClone(r.match); for (const l of [...t.f, ...t.o]) if (l[0] === imp.acc) l[2] = 'R'; t.bank = r.key; ups.push(t); }
     for (const r of neu) ups.push(toTx(m, imp.acc, r));
@@ -79,7 +116,9 @@ function drawImport() {
     const newRules = neu.filter(r => r.rule).map(r => ({ id: newId('rule'), q: (r.payee || r.purpose).slice(0, 40), acc: r.contra, text: r.text, sign: Math.sign(r.amt) }));
     if (newRules.length) await Vt().saveMeta(meta => { meta.rules = [...(meta.rules || []), ...newRules]; });
     const mi = await matchInbox();
-    toast(`${ups.length} Umsätze übernommen` + (mi ? `, ${mi} Beleg(e) zugeordnet` : '')); const acc = imp.acc; imp = null; location.hash = '#konto/' + acc;
+    toast(`${ups.length} Umsätze übernommen` + (mi ? `, ${mi} Beleg(e) zugeordnet` : '') + (rest.length ? ` · ${rest.length} offen` : ''));
+    if (rest.length) { imp.rows = rest.map((r, i) => ({ ...r, i })); saveDraft(); drawImport(); return; }
+    const acc = imp.acc; imp = null; saveDraft(); location.hash = '#konto/' + acc;
   };
 }
 
