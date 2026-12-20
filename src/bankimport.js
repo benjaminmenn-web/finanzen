@@ -79,14 +79,15 @@ export function refFromType(type, amt) {
   return amt < 0 ? 'Abbuchung' : 'Eingang';
 }
 
-// Vorschläge: 1) schon gebucht? (gleicher Betrag ±4 Tage auf dem Konto, noch nicht abgeglichen)
+// Vorschläge: 1) schon gebucht? (gleicher Betrag ±5 Tage, bei Karten auch zum Kaufdatum; Buchung noch keiner Bankzeile zugeordnet)
 //             2) eigene Regeln  3) gleicher Text aus der Historie  4) offen
 export function propose(model, accId, stmtRows) {
   const ledger = model.ledgerRaw(accId);
   const used = new Set();
   const rules = model.meta.rules || [];
   const near = new Set();
-  const open = l => !used.has(l.tx.id) && !bankKeys(l.tx).length && model.legStatus(l.tx, accId) !== 'R';
+  // Abgleichbar ist jede Buchung, die noch keiner Bankzeile zugeordnet ist – auch von Hand oder in MoneyPlan als abgeglichen markierte
+  const open = l => !used.has(l.tx.id) && !bankKeys(l.tx).length;
   const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
   const dist = (l, s) => Math.min(days(l.tx.d, s.d), s.cd ? days(l.tx.d, s.cd) : 99); // Buchungs- oder Kaufdatum (Karte)
   const out = stmtRows.map((s, i) => one({ ...s, cd: cardDate(s) }, i));
@@ -112,7 +113,7 @@ export function propose(model, accId, stmtRows) {
     const key = s.d + '|' + s.amt + '|' + s.payee + '|' + s.purpose;
     const p = { ...s, i, key, action: 'new', contra: null, text: '', ref: refFromType(s.type, s.amt), match: null, why: '' };
     // 1) passende vorhandene Buchung
-    const cand = ledger.filter(l => !used.has(l.tx.id) && Math.abs(l.amt - s.amt) < 0.005 && dist(l, s) <= 5 && model.legStatus(l.tx, accId) !== 'R');
+    const cand = ledger.filter(l => open(l) && Math.abs(l.amt - s.amt) < 0.005 && dist(l, s) <= 5);
     if (cand.length) {
       cand.sort((a, b) => dist(a, s) - dist(b, s));
       p.match = cand[0].tx; used.add(p.match.id); p.action = 'match'; p.why = 'schon gebucht';
