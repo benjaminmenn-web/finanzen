@@ -100,8 +100,12 @@ export class Model {
   assetValue(acc, asOf = today()) {
     const a = this.meta.assets.find(x => x.acc === acc);
     const v = a?.values.filter(x => x.d <= asOf).at(-1);
-    return v ? v.amt : this.balance(acc);
+    if (v) return v.amt;
+    // Deine Anteile an der GmbH (privat, in „Gesamt“ herausgerechnet) sind so viel wert wie das Nettovermögen der GmbH
+    if (this.isOwnStake(acc)) return this.netWorth(asOf, 'g').total;
+    return this.balance(acc);
   }
+  isOwnStake(acc) { const a = this.acc(acc); return !!(a?.elim && this.hasGmbH && this.ent(acc) === 'p' && this.clsOf(acc) === 5 && !this.meta.assets.find(x => x.acc === acc)?.values?.length); }
   netWorth(asOf = today(), only = null) {
     let money = 0, debts = 0, lent = 0, assets = 0;
     const bal = id => asOf === today() ? this.balance(id) : this.balance(id, asOf);

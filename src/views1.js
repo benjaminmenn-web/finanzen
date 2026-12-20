@@ -377,7 +377,7 @@ export function konto(view, [idS]) {
   const lastRec = m.meta.recon.filter(r => r.acc === id && r.done).sort((x, y) => x.d < y.d ? -1 : 1).at(-1);
   view.innerHTML = `<p><a href="#konten">← Konten</a></p>
   <div class="row between wrap"><div><h1>${h(a.name)}</h1><p class="muted">${h(m.catMap().get(a.cat)?.name)}${a.iban ? ' · ' + h(a.iban) : ''}${a.inactive ? ' · inaktiv' : ''}</p></div>
-    <div class="right"><p class="label">${isAsset ? 'Wert' : 'Saldo'}</p><p class="big ${cls(bal)}">${eur(isAsset ? m.assetValue(id) : bal)}</p></div></div>
+    <div class="right"><p class="label">${isAsset ? 'Wert' : 'Saldo'}</p><p class="big ${cls(bal)}">${eur(isAsset ? m.assetValue(id) : bal)}</p>${m.isOwnStake(id) ? '<p class="small muted">automatisch = Nettovermögen der GmbH</p>' : ''}</div></div>
   <div class="row wrap">${money ? `<button id="rec" class="${rs ? 'on' : ''}">${rs ? 'Abgleich läuft' : 'Abgleichen'}</button><a class="btn" href="#import/${id}">Kontoauszug importieren</a>` : ''}
     ${isAsset ? '<button id="val">Wert erfassen</button>' : ''}<button id="nb">+ Buchung</button></div>
   ${lastRec ? `<p class="small muted">Zuletzt abgeglichen: ${dDE(lastRec.d)} mit ${eur(lastRec.balance)}</p>` : ''}
