@@ -201,7 +201,7 @@ export function darlehen(view) {
   const ins = list.filter(x => x.l.kind === 'in'), outs = list.filter(x => x.l.kind === 'out');
   const sumRest = r2(ins.reduce((s, x) => s + x.i.rest, 0));
   view.innerHTML = `<div class="row between"><h1>Darlehen</h1><button id="nl">+ Darlehen</button></div>
-  <div class="kpis card"><div><p class="label">Restschuld gesamt</p><p class="mid">${eur(sumRest, true)}</p></div><div><p class="label">Raten / Monat</p><p class="mid">${eur(ins.filter(x => !x.i.fixedPlan).reduce((s, x) => s + (x.i.payment || 0), 0), true)}</p></div><div><p class="label">davon Zinsen</p><p class="mid">${eur(ins.reduce((s, x) => s + x.i.zinsNow, 0), true)}</p></div></div>
+  <div class="kpis card"><div><p class="label">Restschuld gesamt</p><p class="mid">${eur(sumRest, true)}</p></div><div><p class="label">Raten / Monat</p><p class="mid">${eur(ins.filter(x => !x.i.fixedPlan).reduce((s, x) => s + (x.i.payment || 0), 0), true)}</p></div><div><p class="label">davon Zinsen</p><p class="mid">${eur(ins.filter(x => !x.i.fixedPlan).reduce((s, x) => s + (x.i.zinsNow || 0), 0), true)}</p></div></div>
   <div class="grid">${ins.map(card).join('')}</div>
   ${outs.length ? `<h2>Verliehenes Geld</h2><div class="grid">${outs.map(card).join('')}</div>` : ''}
   <p class="small muted">Restschuld = tatsächlicher Kontostand aus deinen Buchungen. Prognosen rechnen mit gleichbleibender Rate ab heute. Monatliche Raten aus Daueraufträgen werden automatisch in Tilgung und Zinsen aufgeteilt.</p>`;
@@ -213,7 +213,7 @@ export function darlehen(view) {
     <table class="list"><tr><td>Sollzins</td><td class="num">${l.rate != null ? num2(l.rate) + ' %' : '—'}</td></tr>
     <tr><td>${i.fixedPlan ? 'Nächste Rate' + (i.nextDate ? ' (' + dDE(i.nextDate) + ')' : '') : 'Rate'}</td><td class="num">${i.payment ? eur(i.payment) : '—'}${i.tilgNow != null && l.rate ? `<div class="small muted">Zins ${eur(i.zinsNow)} · Tilgung ${eur(i.tilgNow)}</div>` : ''}</td></tr>
     ${i.fixedPlan ? `<tr><td>Zinsen bis Ende</td><td class="num">${eur(i.sumInt)}</td></tr>` : ''}
-    ${l.kind === 'in' ? fixed : ''}
+    ${l.kind === 'in' && !i.fixedPlan ? fixed : ''}
     ${i.endDate ? `<tr><td>${i.fixedPlan ? 'Schuldenfrei laut Plan' : 'Schuldenfrei (bei gleicher Rate)'}</td><td class="num">${monDE(i.endDate.slice(0, 7), true)}</td></tr>` : i.never ? '<tr><td colspan="2" class="neg">Rate deckt die Zinsen nicht</td></tr>' : ''}
     ${i.sonderMax ? `<tr><td>Sondertilgung erlaubt / Jahr</td><td class="num">${eur(i.sonderMax)}</td></tr>` : ''}
     ${i.kuendigungAb ? `<tr><td>Kündigungsrecht § 489 BGB ab</td><td class="num">${dDE(i.kuendigungAb)}<div class="small muted">Frist 6 Monate</div></td></tr>` : ''}

@@ -1,6 +1,6 @@
 // Service Worker: App-Dateien für schnellen Start und Offline-Ansicht zwischenspeichern.
 // Daten (verschlüsselt) kommen immer direkt aus Supabase und werden nicht hier gecacht.
-const C = 'finanzen-mxwbjiir';
+const C = 'finanzen-mxwbpwmn';
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon.svg', 'pdf.worker.min.mjs']))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C).map(x => caches.delete(x))))); self.clients.claim(); });
 // „Teilen → Finanzen“: geteilte Belege (PDF/Bild) zwischenspeichern, die App übernimmt sie nach dem Entsperren verschlüsselt
