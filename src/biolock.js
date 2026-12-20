@@ -25,7 +25,7 @@ async function kekFrom(secret) {
 }
 async function assertion(id) {
   const a = await navigator.credentials.get({ publicKey: {
-    challenge: rnd(32), rpId: location.hostname, userVerification: 'required', timeout: 60000,
+    challenge: rnd(32), rpId: location.hostname, userVerification: 'required', timeout: 120000,
     allowCredentials: [{ type: 'public-key', id: b64.dec(id) }],
     extensions: { prf: { eval: { first: SALT } } }
   } });
@@ -33,19 +33,24 @@ async function assertion(id) {
   return r ? new Uint8Array(r) : null;
 }
 
-// Einrichten. dek muss exportierbar sein (frisch mit der Passphrase entpackt).
-export async function enable(uid, email, dek) {
+// Einrichten in Schritten, jeder Schritt direkt nach einem Antippen (sonst lehnt das Handy ab).
+// 1) register: Passkey anlegen; liefert ggf. schon das Geheimnis.
+export async function register(uid, email) {
   const cred = await navigator.credentials.create({ publicKey: {
     rp: { name: 'Finanzen', id: location.hostname },
     user: { id: te.encode(String(uid)).slice(0, 64), name: email || 'Finanzen', displayName: email || 'Finanzen' },
-    challenge: rnd(32), timeout: 60000,
+    challenge: rnd(32), timeout: 120000,
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
     authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
     extensions: { prf: { eval: { first: SALT } } }
   } });
-  const id = b64.enc(cred.rawId), ext = cred.getClientExtensionResults?.()?.prf || {};
-  let secret = ext.results?.first ? new Uint8Array(ext.results.first) : null;
-  if (!secret && ext.enabled !== false) { try { secret = await assertion(id); } catch { secret = null; } } // manche Systeme liefern es erst beim Anmelden
+  const ext = cred.getClientExtensionResults?.()?.prf || {};
+  return { id: b64.enc(cred.rawId), secret: ext.results?.first ? new Uint8Array(ext.results.first) : null, prf: ext.enabled };
+}
+// 2) falls nötig: Geheimnis per Anmeldung holen
+export const secretFor = id => assertion(id);
+// 3) speichern. dek muss exportierbar sein (frisch mit Passphrase/Wiederherstellungsschlüssel entpackt).
+export async function save(uid, id, secret, dek) {
   if (secret) {
     const kek = await kekFrom(secret), iv = rnd(12);
     const ct = await subtle.wrapKey('raw', dek, kek, { name: 'AES-GCM', iv });
@@ -56,6 +61,10 @@ export async function enable(uid, email, dek) {
   await device.set(key(uid), { id, mode: 'gate', at: Date.now() });
   return 'gate';
 }
+export const errText = e => e?.name === 'NotAllowedError' ? 'Abgebrochen oder vom Handy abgelehnt.'
+  : e?.name === 'InvalidStateError' ? 'Auf diesem Handy gibt es schon einen Schlüssel für die App. Bitte erneut versuchen.'
+  : e?.name === 'SecurityError' ? 'Der Browser erlaubt das auf dieser Adresse nicht (' + e.message + ').'
+  : (e?.name ? e.name + ': ' : '') + (e?.message || e);
 
 // Entsperren: liefert den Sitzungs-DEK (prf) bzw. true (gate, Schlüssel liegt als „entsperrt bleiben“ vor)
 export async function unlock(uid) {

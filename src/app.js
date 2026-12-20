@@ -1,10 +1,10 @@
 // Start, Anmeldung, Entsperren, Navigation.
 import { LocalStore, SupabaseStore, device } from './store.js';
-import { createKeyring, unlockWithPass, unlockWithRecovery, verifyKey, unlockForWrap, toSession } from './crypto.js';
+import { createKeyring, unlockWithPass, unlockWithRecovery, verifyKey, unlockForWrap, unlockForWrapRecovery, toSession } from './crypto.js';
 import * as BIO from './biolock.js';
 import { Vault } from './vault.js';
 import { Model } from './model.js';
-import { h, $, $$, toast, modal } from './ui.js';
+import { h, $, $$, toast, modal, confirmBox } from './ui.js';
 import { backupDue, backupToFolder } from './backup.js';
 import * as V1 from './views1.js';
 import * as V2 from './views2.js';
@@ -92,29 +92,66 @@ function bioScreen(keyring, remembered) {
       openVault(r);
     } catch (e) {
       btn.disabled = false;
-      if (!quiet) toast(e.name === 'NotAllowedError' ? 'Abgebrochen – erneut tippen oder mit Passphrase entsperren.' : e.message, 'err');
+      if (!quiet) toast(e.name === 'NotAllowedError' ? 'Abgebrochen – erneut tippen oder mit Passphrase entsperren.' : BIO.errText(e), 'err');
     }
   };
   btn.onclick = () => go(false);
   $('#usePass').onclick = e => { e.preventDefault(); unlockScreen(keyring); };
   go(true); // klappt dort, wo der Browser ohne Tippen fragen darf
 }
-// Einrichten aus den Einstellungen / der Startseite (braucht einmal die Passphrase)
+// Fingerabdruck einrichten, Schritt 2: jeder Fingerabdruck-Dialog startet direkt aus einem Antippen.
+// el: Bereich, in den die Schritte gezeichnet werden; dek: exportierbarer Schlüssel; done(mode|null)
+function bioEnroll(el, dek, done, skipLabel) {
+  const uid = app.user.id;
+  const finish = async (id, secret) => {
+    const mode = await BIO.save(uid, id, secret, dek);
+    if (mode === 'gate') await device.set('dek:' + uid, await toSession(dek));
+    app.bio = await BIO.get(uid);
+    toast(mode === 'prf' ? 'Eingerichtet: Die App öffnet sich jetzt mit Fingerabdruck / Face ID.' : 'Eingerichtet. Hinweis: Dieses Gerät unterstützt nur die einfache Variante (Abfrage vor dem Öffnen).');
+    done(mode);
+  };
+  const step = (text, label, onTap) => {
+    el.innerHTML = `<p class="ok-line">${text}</p><p class="neg small" id="bioErr" hidden></p>
+      <div class="row wrap"><button class="primary big bio" type="button" id="bioTap">${FP}<span>${label}</span></button>${skipLabel ? `<button type="button" id="bioSkip">${skipLabel}</button>` : ''}</div>`;
+    const btn = $('#bioTap', el);
+    btn.onclick = () => { btn.disabled = true; onTap().catch(e => { btn.disabled = false; const er = $('#bioErr', el); er.textContent = BIO.errText(e); er.hidden = false; }); };
+    $('#bioSkip', el)?.addEventListener('click', () => done(null));
+  };
+  step('✓ Passphrase stimmt. Jetzt Fingerabdruck einrichten:', 'Fingerabdruck einrichten', async () => {
+    const r = await BIO.register(uid, app.user.email);   // erster Aufruf direkt im Antippen
+    if (r.secret) return finish(r.id, r.secret);
+    if (r.prf === false) return finish(r.id, null);       // Gerät kann kein PRF → einfache Variante
+    step('Fast fertig – bitte noch einmal bestätigen:', 'Noch einmal bestätigen', async () => {
+      let sec = null; try { sec = await BIO.secretFor(r.id); } catch (e) { if (e?.name !== 'NotAllowedError') throw e; throw e; }
+      return finish(r.id, sec);
+    });
+  });
+}
+// Schritt 1: Passphrase (oder Wiederherstellungsschlüssel) – nötig, um den Schlüssel neu zu verpacken
 export function bioSetup(done) {
   const d = modal(`<h2>Mit Fingerabdruck / Face ID entsperren</h2>
-    <p>Auf diesem Gerät öffnet sich die App dann nur noch mit deinem Fingerabdruck oder Face ID. Die Passphrase funktioniert weiterhin als Ersatz.</p>
-    <form id="bf"><label>Passphrase (einmal zur Bestätigung)<input type="password" name="p" required autocomplete="current-password"></label>
-    <div class="row end"><button class="primary" type="submit">Einrichten</button></div></form>`);
+    <p>Auf diesem Gerät öffnet sich die App dann nur noch mit deinem Fingerabdruck. Die Passphrase funktioniert weiterhin als Ersatz.</p>
+    <div id="bioArea"><form id="bf">
+      <label>Deine Passphrase für die App<input type="password" name="p" autocomplete="current-password"></label>
+      <p class="small muted">Gemeint ist die Passphrase, mit der deine Daten verschlüsselt sind – nicht das Anmelde-Passwort und keine neue Passphrase.</p>
+      <details><summary>Passphrase nicht zur Hand?</summary><label>Wiederherstellungsschlüssel<input name="r" autocomplete="off" placeholder="XXXX-XXXX-…"></label></details>
+      <div class="row end"><button class="primary" type="submit">Weiter</button></div></form>
+      <p class="small" id="bioSimple" hidden><a href="#" id="bioSimpleGo">Passphrase vergessen? Einfache Variante ohne Passphrase einrichten</a></p></div>`);
+  device.get('dek:' + app.user.id).then(k => { if (k && $('#bioSimple', d)) $('#bioSimple', d).hidden = false; });
+  $('#bioSimpleGo', d).onclick = async e => {
+    e.preventDefault();
+    try { const r = await BIO.register(app.user.id, app.user.email); await BIO.save(app.user.id, r.id, null, null); app.bio = await BIO.get(app.user.id); d.close(); toast('Eingerichtet (einfache Variante: Abfrage vor dem Öffnen).'); done && done('gate'); }
+    catch (err) { toast(BIO.errText(err), 'err'); }
+  };
   $('#bf', d).onsubmit = async e => {
-    e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true;
+    e.preventDefault(); const f = e.target, b = f.querySelector('button[type=submit]');
+    if (!f.p.value && !f.r.value.trim()) return toast('Bitte Passphrase oder Wiederherstellungsschlüssel eingeben.', 'err');
+    b.disabled = true; b.textContent = 'Prüfe …';
     try {
-      const dek = await unlockForWrap(await app.store.getKeyring(), e.target.p.value);
-      const mode = await BIO.enable(app.user.id, app.user.email, dek);
-      if (mode === 'gate') await device.set('dek:' + app.user.id, await toSession(dek));
-      app.bio = await BIO.get(app.user.id); d.close();
-      toast(mode === 'prf' ? 'Eingerichtet: Die App öffnet sich jetzt mit Fingerabdruck / Face ID.' : 'Eingerichtet. Hinweis: Dieses Gerät unterstützt nur die einfache Variante (Abfrage vor dem Öffnen).');
-      done && done();
-    } catch (err) { b.disabled = false; toast(err.name === 'NotAllowedError' ? 'Abgebrochen.' : err.message, 'err'); }
+      const kr = await app.store.getKeyring();
+      const dek = f.p.value ? await unlockForWrap(kr, f.p.value) : await unlockForWrapRecovery(kr, f.r.value);
+      bioEnroll($('#bioArea', d), dek, mode => { d.close(); done && done(mode); });
+    } catch (err) { b.disabled = false; b.textContent = 'Weiter'; toast(err.message === 'Passphrase ist falsch.' ? 'Passphrase ist falsch. Gemeint ist die Passphrase, mit der du die App beim ersten Einrichten verschlüsselt hast.' : err.message, 'err'); }
   };
 }
 export async function bioOff(done) {
@@ -138,15 +175,14 @@ function unlockScreen(keyring) {
     catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.textContent = 'Entsperren'; }
   };
   BIO.available().then(ok => { const o = $('#bioOpt'); if (o) o.hidden = !ok; });
-  $('#uf').onsubmit = e => {
+  $('#uf').onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     if (!f.bio.checked || $('#bioOpt').hidden) return go(() => unlockWithPass(keyring, f.p.value), f.rem.checked);
-    go(async () => {
-      const dek = await unlockForWrap(keyring, f.p.value);
-      try { const mode = await BIO.enable(app.user.id, app.user.email, dek); if (mode === 'gate') await device.set('dek:' + app.user.id, await toSession(dek)); }
-      catch (err) { toast(err.name === 'NotAllowedError' ? 'Fingerabdruck nicht eingerichtet – geht auch später unter Einstellungen.' : err.message, 'err'); if (f.rem.checked) await device.set('dek:' + app.user.id, await toSession(dek)); }
-      return toSession(dek);
-    }, false);
+    const btn = $('button[type=submit]', root()); btn.disabled = true; btn.textContent = 'Prüfe …';
+    let dek; try { dek = await unlockForWrap(keyring, f.p.value); } catch (err) { toast(err.message, 'err'); btn.disabled = false; btn.textContent = 'Entsperren'; return; }
+    const rem = f.rem.checked, card = $('.gate .card');
+    card.innerHTML = '<h1>Fingerabdruck</h1><div id="bioArea"></div>';
+    bioEnroll($('#bioArea'), dek, async mode => { const sd = await toSession(dek); if (!mode && rem) await device.set('dek:' + app.user.id, sd); openVault(sd); }, 'Überspringen');
   };
   $('#rf').onsubmit = e => { e.preventDefault(); go(() => unlockWithRecovery(keyring, e.target.r.value), false); };
   $('#lo').onclick = async e => { e.preventDefault(); if (app.store.kind === 'local') await device.del('storeCfg'); else await app.store.signOut(); location.reload(); };

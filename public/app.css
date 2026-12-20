@@ -168,3 +168,4 @@ table.plan td.b{font-weight:650}
 .hh-toast{display:flex;gap:12px;align-items:center;padding:6px 6px 6px 16px}.hh-toast button{min-height:36px;background:var(--acc);color:var(--acc-ink);border:0}
 .hh-links{display:flex;flex-wrap:wrap;gap:2px 16px;margin:6px 0 0}.hh-links button.link{padding:6px 0;min-height:32px;font-size:15px;text-align:left}
 .gate button.bio{display:inline-flex;align-items:center;gap:10px;min-height:52px;padding:0 22px;font-size:17px}
+.ok-line{font-weight:600}

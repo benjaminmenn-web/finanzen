@@ -71,6 +71,10 @@ export async function unlockForWrap(keyring, pass) {
   try { return await unwrap(keyring.pass, await kekFromPass(pass, b64.dec(keyring.salt), keyring.iter), true); }
   catch { throw new Error('Passphrase ist falsch.'); }
 }
+export async function unlockForWrapRecovery(keyring, txt) {
+  try { return await unwrap(keyring.rec, await kekFromRecovery(recoveryFromText(txt)), true); }
+  catch (e) { throw new Error(e.message.includes('Wiederherstellungsschlüssel') ? e.message : 'Wiederherstellungsschlüssel passt nicht.'); }
+}
 export async function unlockWithRecovery(keyring, txt) {
   try { return await unwrap(keyring.rec, await kekFromRecovery(recoveryFromText(txt))); }
   catch (e) { throw new Error(e.message.includes('Wiederherstellungsschlüssel') ? e.message : 'Wiederherstellungsschlüssel passt nicht.'); }
