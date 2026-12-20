@@ -137,6 +137,25 @@ export function propose(model, accId, stmtRows) {
     return p;
   }
 }
+// Abgleich aktualisieren (z. B. nachdem Belege mit Rechnungsdatum erfasst wurden): offene Zeilen neu prüfen,
+// Entscheidungen bei abgehakten/übersprungenen Zeilen bleiben. Buchungen, die es beim Import noch nicht gab (known),
+// werden bei gleichem Betrag bis 60 Tage Abstand direkt abgehakt – sie wurden ja gerade für diesen Umsatz erfasst.
+export function rematch(model, accId, rows, known = []) {
+  const fresh = propose(model, accId, rows.map(r => ({ d: r.d, payee: r.payee, purpose: r.purpose, type: r.type, amt: r.amt })));
+  const taken = new Set(rows.filter(r => r.action === 'match' && r.match).map(r => r.match.id)), kn = new Set(known);
+  let n = 0;
+  rows.forEach((r, i) => {
+    if (r.action !== 'new') return;
+    const f = fresh[i]; if (!f.match || taken.has(f.match.id)) return;
+    if (f.action === 'match' || !kn.has(f.match.id)) { r.action = 'match'; r.match = f.match; r.why = f.action === 'match' ? f.why : 'neu erfasst am ' + f.match.d.split('-').reverse().join('.'); taken.add(f.match.id); n++; }
+    else if (!r.match) { r.match = f.match; r.why = f.why; }
+  });
+  return n;
+}
+export function ledgerIds(model, accId, rows) { // Buchungen, die es beim Import schon gab (nur der relevante Zeitraum)
+  const ds = rows.map(r => r.d).sort(), from = addDays(ds[0] || '2000-01-01', -70), to = addDays(ds.at(-1) || '2100-01-01', 70);
+  return model.ledgerRaw(accId).filter(l => l.tx.d >= from && l.tx.d <= to).map(l => l.tx.id);
+}
 // Bankschlüssel einer Buchung (eine Buchung kann mehrere Bankzeilen abdecken)
 export const bankKeys = t => !t.bank ? [] : Array.isArray(t.bank) ? t.bank : [t.bank];
 // Kaufdatum aus Kartenumsätzen („… KAUFUMSATZ 07.12 …“), Jahr passend zum Buchungsdatum

@@ -5,7 +5,7 @@ import { today, ym, r2, txAmount, addMonths } from './model.js';
 import { newId } from './vault.js';
 import { encryptJSON, decryptJSON } from './crypto.js';
 import { loanInfo, genPlan, splitPayment as splitLoan, interestAccOf } from './loans.js';
-import { readStatement, propose, toTx, bankKeys } from './bankimport.js';
+import { readStatement, propose, toTx, bankKeys, rematch, ledgerIds, cleanPayee } from './bankimport.js';
 import { categorize, readReceipt } from './ai.js';
 import { analyzeFile, findMatch, splitFromItems, itemKey } from './receipts.js';
 import { classifyItems } from './ai.js';
@@ -34,6 +34,7 @@ async function loadDraft() {
       if (r.action === 'match' && !r.match) r.action = 'new';
       if (r.action === 'new' && keys.has(r.key)) { r.action = 'skip'; r.why = 'bereits importiert'; }
     }
+    d.known ||= ledgerIds(M(), d.acc, d.rows); // ältere Entwürfe: alles Vorhandene gilt als bekannt
     return d;
   } catch { return null; }
 }
@@ -54,12 +55,13 @@ export function bankImport(view, [accS]) {
       if (st.iban) { const hit = m.meta.accounts.find(x => x.iban && x.iban.replace(/\s/g, '') === st.iban); if (hit) { a = hit.id; $('#ia').value = a; ibanHit = true; } }
       if (!a) return toast('Bitte Bankkonto wählen', 'err');
       imp = { acc: a, rows: propose(m, a, st.rows), file: file.name, bank: st.bank, iban: st.iban, ibanHit };
+      imp.known = ledgerIds(m, a, imp.rows);
       drawImport(); saveDraft();
     } catch (err) { toast(err.message, 'err'); }
   };
   bindPick(view);
   $('#ia').onchange = () => { if (imp) { imp.acc = +$('#ia').value; imp.ibanHit = imp.ibanHit || false; imp.rows = propose(m, imp.acc, imp.rows); drawImport(); saveDraft(); } };
-  if (imp) drawImport();
+  if (imp) { imp.known ||= ledgerIds(m, imp.acc, imp.rows); if (rematch(m, imp.acc, imp.rows, imp.known)) saveDraft(); drawImport(); } // z. B. nach neu erfasster Buchung
   else loadDraft().then(d => { if (d && !imp && $('#ir')) { imp = d; $('#ia').value = imp.acc; drawImport(); toast('Angefangener Import wiederhergestellt'); } });
 }
 function drawImport() {
@@ -71,7 +73,7 @@ function drawImport() {
   const head = `<div class="note"><b>Import auf: ${h(ia?.name || '?')}${m.hasGmbH ? ' · ' + h(m.entName(m.ent(imp.acc))) : ''}</b>
     ${imp.iban && !imp.ibanHit ? ` <span>Die IBAN aus der Datei (${h(imp.iban)}) ist keinem Konto zugeordnet – bitte oben prüfen, ob das richtige Bankkonto gewählt ist.</span> <button type="button" id="saveIban">IBAN bei diesem Konto speichern</button>` : ''}</div>`;
   el.innerHTML = `${head}<section class="card"><div class="row between wrap"><p><b>${rows.length}</b> Umsätze · ${n('match')} schon gebucht · ${n('new')} neu${open ? ` (<span class="neg">${open} ohne Konto</span>)` : ''} · ${n('skip')} übersprungen${open ? '<br><span class="small muted">Umsätze ohne Konto bleiben offen und können später gebucht werden.</span>' : ''}</p>
-    <div class="row"><button id="drop">Import verwerfen</button>${m.meta.settings.aiKey && open ? '<button id="ai">Offene per KI kontieren</button>' : ''}<button class="primary" id="go">Übernehmen</button></div></div>
+    <div class="row"><button id="drop">Import verwerfen</button><button id="rm" title="Nach dem Erfassen von Belegen erneut nach passenden Buchungen suchen">Abgleich aktualisieren</button>${m.meta.settings.aiKey && open ? '<button id="ai">Offene per KI kontieren</button>' : ''}<button class="primary" id="go">Übernehmen</button></div></div>
   <table class="tx stack imp"><thead><tr><th>Datum</th><th>Umsatz</th><th class="num">Betrag</th><th>Aktion</th><th>Konto / Text</th></tr></thead><tbody>${rows.map(r => `
     <tr class="${r.action}"><td>${dDE(r.d)}</td><td>${h(r.payee)}<div class="small muted">${h(r.purpose.slice(0, 120))}</div></td><td class="num ${cls(r.amt)}">${eur(r.amt)}</td>
     <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken (${dDE(r.match.d)})</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
@@ -79,7 +81,8 @@ function drawImport() {
     <td>${r.action === 'match' ? `<span class="small">${dDE(r.match.d)} · ${h(r.match.t)}</span>` : r.action === 'skip' ? '' : `
       ${pickHtml(`<select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc && m.sameEnt(a.id, imp.acc) })}</select>`)}${r.split ? '<span class="tag">aufgeteilt</span>' : ''}
       <input data-txt="${r.i}" value="${h(r.text)}" placeholder="Buchungstext">
-      <label class="check small"><input type="checkbox" data-rule="${r.i}" ${r.rule ? 'checked' : ''}> als Regel merken</label>`}</td></tr>`).join('')}</tbody></table></section>`;
+      <label class="check small"><input type="checkbox" data-rule="${r.i}" ${r.rule ? 'checked' : ''}> als Regel merken</label>
+      <button type="button" class="link small" data-book="${r.i}">Mit Beleg / Rechnungsdatum erfassen …</button>`}</td></tr>`).join('')}</tbody></table></section>`;
   $('#saveIban')?.addEventListener('click', async () => {
     await Vt().saveMeta(meta => { const x = meta.accounts.find(y => y.id === imp.acc); if (x) x.iban = imp.iban; });
     imp.ibanHit = true; toast('IBAN gespeichert – künftige Importe wählen das Konto automatisch'); drawImport();
@@ -93,6 +96,12 @@ function drawImport() {
     if (d.txt) rows[+d.txt].text = t.value;
     if (d.rule) rows[+d.rule].rule = t.checked;
     if (d.act || d.con || d.txt || d.rule) saveDraft();
+  };
+  $('#rm').onclick = () => { const n = rematch(m, imp.acc, rows, imp.known); saveDraft(); drawImport(); toast(n ? n + ' Umsätze jetzt zugeordnet' : 'Keine weiteren Treffer'); };
+  el.onclick = e => { // Buchung zu diesem Umsatz selbst erfassen (Datum = Rechnungsdatum, Beleg anhängen); danach wird automatisch abgeglichen
+    const k = e.target.dataset?.book; if (k == null) return;
+    const r = rows[+k], a = Math.abs(r.amt), own = [[imp.acc, a, '']], other = [[r.contra || '', a, '']];
+    editTx(null, { d: r.d, t: r.text || cleanPayee(r.payee) || r.purpose.slice(0, 40), r: r.ref, f: r.amt < 0 ? own : other, o: r.amt < 0 ? other : own, n: [r.payee, r.purpose].filter(Boolean).join(' · ').slice(0, 300) });
   };
   $('#drop').onclick = async () => {
     if (!(await confirmBox('Diesen Import verwerfen? Bereits übernommene Umsätze bleiben gebucht.', { ok: 'Verwerfen', danger: true }))) return;
