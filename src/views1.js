@@ -274,13 +274,29 @@ export function editTx(tx, preset = {}) {
   });
   // Gemischte Buchung in zwei Buchungen (je Bereich) aufteilen; das Geld läuft über je ein Gegenkonto
   const splitMixed = () => {
+    // Vorschlag: Privat „Beteiligung …“ (in Gesamt herausgerechnet) und GmbH „Stammkapital“; fehlen sie, per Klick anlegen
+    const stake = m.meta.accounts.find(a => !a.inactive && m.ent(a.id) === 'p' && a.elim && m.clsOf(a.id) === 5);
+    const stamm = m.meta.accounts.find(a => !a.inactive && m.ent(a.id) === 'g' && /stammkapital/i.test(a.name));
     const dd = modal(`<h2>Buchung aufteilen</h2>
+      ${stake && stamm ? '' : `<div class="note"><span>Für eine Einzahlung von Stammkapital fehlen noch Konten:</span> <b>${[stake ? '' : 'Beteiligung ' + m.entName('g') + ' (Privat)', stamm ? '' : 'Stammkapital (GmbH)'].filter(Boolean).map(h).join(', ')}</b> <button type="button" id="mkSc">Jetzt anlegen</button></div>`}
       <p>Aus dieser Buchung werden zwei: eine nur mit Privat-Konten und eine nur mit GmbH-Konten. Wähle je ein Gegenkonto, über das das Geld zwischen den Bereichen läuft.</p>
       <p class="small muted">Beispiele: Einzahlung Stammkapital → Privat „Beteiligung …“ / GmbH „Stammkapital“ · Darlehen an die GmbH → Privat „Verrechnungskonto GmbH“ / GmbH „Verrechnungskonto Gesellschafter“ · Ausschüttung → Privat „Dividenden“ / GmbH „Gewinnausschüttungen“.</p>
-      <form id="sf"><label>Gegenkonto Privat${pickHtml(`<select name="p" required>${accOptions(m, null, { filter: a => m.ent(a.id) === 'p' })}</select>`)}</label>
-      <label>Gegenkonto GmbH${pickHtml(`<select name="g" required>${accOptions(m, null, { filter: a => m.ent(a.id) === 'g' })}</select>`)}</label>
+      <form id="sf"><label>Gegenkonto Privat${pickHtml(`<select name="p" required>${accOptions(m, stake?.id ?? null, { filter: a => m.ent(a.id) === 'p' })}</select>`)}</label>
+      <label>Gegenkonto GmbH${pickHtml(`<select name="g" required>${accOptions(m, stamm?.id ?? null, { filter: a => m.ent(a.id) === 'g' })}</select>`)}</label>
       <div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Aufteilen</button></div></form>`, { wide: true });
     bindPick(dd);
+    $('#mkSc', dd)?.addEventListener('click', async () => {
+      await Vt().saveMeta(meta => {
+        let cid = Math.max(...meta.cats.map(c => c.id)), aid = Math.max(...meta.accounts.map(a => a.id));
+        const cat = (cls, ent, name) => (meta.cats.find(c => c.cls === cls && (c.ent || 'p') === ent) || (meta.cats.push({ id: ++cid, cls, name, inactive: false, ...(ent === 'g' ? { ent } : {}) }), meta.cats[meta.cats.length - 1])).id;
+        if (!stake) meta.accounts.push({ id: ++aid, cat: cat(5, 'p', 'Vermögenswerte'), name: 'Beteiligung ' + (meta.entities.find(x => x.id === 'g')?.name || 'GmbH'), inactive: false, ob: 0, ent: 'p', elim: true });
+        if (!stamm) {
+          if (!meta.classes.some(c => c.id === 8)) meta.classes.push({ id: 8, name: 'Eigenkapital' });
+          meta.accounts.push({ id: ++aid, cat: cat(8, 'g', 'GmbH Eigenkapital'), name: 'Stammkapital', inactive: false, ob: 0, ent: 'g' });
+        }
+      });
+      m.invalidate(); dd.close(); splitMixed();
+    });
     $('#sf', dd).onsubmit = async e => {
       e.preventDefault(); fill(); if (!check()) return toast('Beträge prüfen', 'err');
       const cp = { p: +e.target.p.value, g: +e.target.g.value };
