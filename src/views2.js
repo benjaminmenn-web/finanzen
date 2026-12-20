@@ -40,7 +40,7 @@ async function loadDraft() {
 export function bankImport(view, [accS]) {
   const m = M();
   const acc = +accS || imp?.acc || m.payAcc(m.scope === 'g' ? 'g' : 'p');
-  view.innerHTML = `<h1>Kontoauszug importieren</h1>
+  view.innerHTML = `<div class="row between"><h1>Kontoauszug importieren</h1><span class="small muted" data-raw>v ${__BUILD__}</span></div>
   <section class="card"><p>CSV-Export deiner Bank hochladen (ING: Umsätze → Export → CSV; andere Banken ähnlich). Bereits gebuchte Umsätze werden erkannt und abgehakt, neue Umsätze bekommen einen Kontierungsvorschlag aus deiner Historie und deinen Regeln.</p>
     <div class="g2"><label>Bankkonto${pickHtml(`<select id="ia">${accOptions(m, acc, { filter: a => m.isMoney(a.id) })}</select>`)}</label>
     <label class="btn primary">CSV-Datei wählen<input type="file" id="if" accept=".csv,text/csv,.txt" hidden></label></div></section>

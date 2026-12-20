@@ -53,8 +53,11 @@ export function readStatement(text) {
     if (m.date != null && (m.amount != null || m.credit != null)) { h = i; map = m; break; }
   }
   if (h < 0) throw new Error('Spalten nicht erkannt. Benötigt werden mindestens Datum und Betrag.');
-  let iban = ''; for (const r of rows.slice(0, h)) { const j = r.findIndex(c => /^iban$/i.test(c)); if (j >= 0) iban = (r[j + 1] || '').replace(/\s/g, ''); }
-  const bank = /ing/i.test(rows.slice(0, h).flat().join(' ')) ? 'ING' : 'CSV';
+  const isIban = v => /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test((v || '').replace(/[\s"]/g, ''));
+  let iban = ''; for (const r of rows.slice(0, h)) { const j = r.findIndex(c => /^(iban|konto|kontonummer|iban kontoinhaber)\b/i.test(c.replace(/[":]/g, '').trim())); if (j >= 0 && isIban(r[j + 1])) iban = r[j + 1].replace(/[\s"]/g, ''); }
+  // Volksbank, Sparkasse u. a.: eigene IBAN steht als Spalte in jeder Zeile (z. B. „IBAN Auftragskonto“, „Auftragskonto“)
+  if (!iban) { const j = rows[h].findIndex(c => /^(iban auftragskonto|auftragskonto|iban kontoinhaber|kontonummer\/iban|eigene iban)$/i.test(c.replace(/"/g, '').trim())); const v = j >= 0 && rows[h + 1]?.[j]; if (isIban(v)) iban = v.replace(/[\s"]/g, ''); }
+  const bank = /\bing\b|ing-diba/i.test(rows.slice(0, h).flat().join(' ')) ? 'ING' : /volksbank|raiffeisen|\bvr\b/i.test(rows.slice(0, h + 2).flat().join(' ')) ? 'Volksbank' : 'CSV';
   const out = [];
   for (const r of rows.slice(h + 1)) {
     if (r.length < 3) continue;
