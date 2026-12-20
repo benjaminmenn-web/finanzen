@@ -62,7 +62,7 @@ export async function bookRecurring(list) {
       const dup = m.ledgerRaw(r.from).find(l => l.amt < 0 && Math.abs(-l.amt - r.amount) < 0.005 && Math.abs(Date.parse(l.tx.d) - Date.parse(r.next)) <= 5 * 864e5 && (l.tx.rec === r.id || l.tx.o.some(x => x[0] === r.to)));
       if (dup) { r.last = r.next; r.next = m.nextDate(r); skipped++; continue; }
       const loan = r.loan && m.meta.loans.find(l => l.acc === r.to || l.acc === r.from);
-      const to = loan && loan.kind === 'in' ? splitPayment(m, loan, r.amount) : [[r.to, r.amount, '']];
+      const to = loan && loan.kind === 'in' ? splitPayment(m, loan, r.amount, r.next) : [[r.to, r.amount, '']];
       txs.push({ id: newId('t'), d: r.next, t: r.text, r: r.ref || 'Lastschrift', f: [[r.from, r.amount, '']], o: to, rec: r.id });
       r.last = r.next; r.next = m.nextDate(r);
     }

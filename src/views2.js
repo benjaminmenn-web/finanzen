@@ -4,7 +4,7 @@ import { h, $, $$, eur, dDE, monDE, cls, toast, modal, confirmBox, accOptions, p
 import { today, ym, r2, txAmount, addMonths } from './model.js';
 import { newId } from './vault.js';
 import { encryptJSON, decryptJSON } from './crypto.js';
-import { loanInfo } from './loans.js';
+import { loanInfo, genPlan, splitPayment as splitLoan, interestAccOf } from './loans.js';
 import { readStatement, propose, toTx } from './bankimport.js';
 import { categorize, readReceipt } from './ai.js';
 import { analyzeFile, findMatch, splitFromItems, itemKey } from './receipts.js';
@@ -87,7 +87,9 @@ function drawImport() {
   el.onchange = e => {
     const t = e.target, d = t.dataset;
     if (d.act) { rows[+d.act].action = t.value; drawImport(); }
-    if (d.con) { rows[+d.con].contra = +t.value || null; rows[+d.con].split = null; }
+    if (d.con) { const r = rows[+d.con]; r.contra = +t.value || null; r.split = null;
+      const loan = r.contra && r.amt < 0 && m.meta.loans.find(l => l.acc === r.contra && l.kind === 'in');
+      if (loan) { const sp = splitLoan(m, loan, Math.abs(r.amt), r.d); if (sp.length > 1) { r.split = sp.map(([a, x]) => [a, x / Math.abs(r.amt)]); drawImport(); } } }
     if (d.txt) rows[+d.txt].text = t.value;
     if (d.rule) rows[+d.rule].rule = t.checked;
     if (d.act || d.con || d.txt || d.rule) saveDraft();
@@ -199,7 +201,7 @@ export function darlehen(view) {
   const ins = list.filter(x => x.l.kind === 'in'), outs = list.filter(x => x.l.kind === 'out');
   const sumRest = r2(ins.reduce((s, x) => s + x.i.rest, 0));
   view.innerHTML = `<div class="row between"><h1>Darlehen</h1><button id="nl">+ Darlehen</button></div>
-  <div class="kpis card"><div><p class="label">Restschuld gesamt</p><p class="mid">${eur(sumRest, true)}</p></div><div><p class="label">Raten / Monat</p><p class="mid">${eur(ins.reduce((s, x) => s + (x.i.payment || 0), 0), true)}</p></div><div><p class="label">davon Zinsen</p><p class="mid">${eur(ins.reduce((s, x) => s + x.i.zinsNow, 0), true)}</p></div></div>
+  <div class="kpis card"><div><p class="label">Restschuld gesamt</p><p class="mid">${eur(sumRest, true)}</p></div><div><p class="label">Raten / Monat</p><p class="mid">${eur(ins.filter(x => !x.i.fixedPlan).reduce((s, x) => s + (x.i.payment || 0), 0), true)}</p></div><div><p class="label">davon Zinsen</p><p class="mid">${eur(ins.reduce((s, x) => s + x.i.zinsNow, 0), true)}</p></div></div>
   <div class="grid">${ins.map(card).join('')}</div>
   ${outs.length ? `<h2>Verliehenes Geld</h2><div class="grid">${outs.map(card).join('')}</div>` : ''}
   <p class="small muted">Restschuld = tatsächlicher Kontostand aus deinen Buchungen. Prognosen rechnen mit gleichbleibender Rate ab heute. Monatliche Raten aus Daueraufträgen werden automatisch in Tilgung und Zinsen aufgeteilt.</p>`;
@@ -209,9 +211,10 @@ export function darlehen(view) {
     ${l.bank ? `<p class="muted small">${h(l.bank)}</p>` : ''}
     <p class="big">${eur(i.rest)}</p><p class="label">${l.kind === 'in' ? 'Restschuld' : 'Offen'}</p>
     <table class="list"><tr><td>Sollzins</td><td class="num">${l.rate != null ? num2(l.rate) + ' %' : '—'}</td></tr>
-    <tr><td>Rate</td><td class="num">${i.payment ? eur(i.payment) : '—'}${i.tilgNow != null && l.rate ? `<div class="small muted">Zins ${eur(i.zinsNow)} · Tilgung ${eur(i.tilgNow)}</div>` : ''}</td></tr>
+    <tr><td>${i.fixedPlan ? 'Nächste Rate' + (i.nextDate ? ' (' + dDE(i.nextDate) + ')' : '') : 'Rate'}</td><td class="num">${i.payment ? eur(i.payment) : '—'}${i.tilgNow != null && l.rate ? `<div class="small muted">Zins ${eur(i.zinsNow)} · Tilgung ${eur(i.tilgNow)}</div>` : ''}</td></tr>
+    ${i.fixedPlan ? `<tr><td>Zinsen bis Ende</td><td class="num">${eur(i.sumInt)}</td></tr>` : ''}
     ${l.kind === 'in' ? fixed : ''}
-    ${i.endDate ? `<tr><td>Schuldenfrei (bei gleicher Rate)</td><td class="num">${monDE(i.endDate.slice(0, 7), true)}</td></tr>` : i.never ? '<tr><td colspan="2" class="neg">Rate deckt die Zinsen nicht</td></tr>' : ''}
+    ${i.endDate ? `<tr><td>${i.fixedPlan ? 'Schuldenfrei laut Plan' : 'Schuldenfrei (bei gleicher Rate)'}</td><td class="num">${monDE(i.endDate.slice(0, 7), true)}</td></tr>` : i.never ? '<tr><td colspan="2" class="neg">Rate deckt die Zinsen nicht</td></tr>' : ''}
     ${i.sonderMax ? `<tr><td>Sondertilgung erlaubt / Jahr</td><td class="num">${eur(i.sonderMax)}</td></tr>` : ''}
     ${i.kuendigungAb ? `<tr><td>Kündigungsrecht § 489 BGB ab</td><td class="num">${dDE(i.kuendigungAb)}<div class="small muted">Frist 6 Monate</div></td></tr>` : ''}
     </table>${i.plan.length ? `<details><summary>Tilgungsplan nach Jahren</summary>${planByYear(i.plan, l.fixedUntil)}</details>` : ''}</section>`;
@@ -232,12 +235,31 @@ function editLoan(l) {
     <label>Darlehenskonto<select name="acc">${accOptions(m, l.acc, { filter: a => m.isLoan(a.id), empty: isNew ? '— neues Konto anlegen —' : '— wählen —' })}</select></label></div>
     <div class="g3"><label>Darlehensbetrag<input name="amount" inputmode="decimal" value="${l.amount ? num2(l.amount) : ''}"></label><label>Auszahlung am<input type="date" name="start" value="${l.start || ''}"></label><label>Sollzins % p. a.<input name="rate" inputmode="decimal" value="${l.rate != null ? num2(l.rate) : ''}"></label></div>
     <div class="g3"><label>Monatsrate<input name="payment" inputmode="decimal" value="${l.payment ? num2(l.payment) : ''}" placeholder="aus Buchungen"></label><label>Zinsbindung bis<input type="date" name="fixedUntil" value="${l.fixedUntil || ''}"></label><label>Sondertilgung % / Jahr<input name="extraPct" inputmode="decimal" value="${l.extraPct != null ? num2(l.extraPct) : ''}"></label></div>
+    <div class="g2"><label>Tilgungsart<select name="ptype"><option value="ann"${l.plan?.length ? '' : ' selected'}>Monatsrate (Annuität)</option><option value="plan"${l.plan?.length ? ' selected' : ''}>Fester Tilgungsplan (z. B. Verkäuferdarlehen)</option></select></label>
+    <label>Zinskonto<select name="intAcc">${accOptions(m, l.intAcc || null, { filter: a => m.isExpense(a.id), empty: '— automatisch —' })}</select></label></div>
+    <fieldset id="pf" ${l.plan?.length ? '' : 'hidden'}><legend>Tilgungsplan</legend>
+      <div class="g3"><label>Tilgung je Rate<input name="ptilg" inputmode="decimal" value="${l.plan?.[0] ? num2(l.plan[0].tilg) : ''}"></label><label>Erste Rate am<input type="date" name="pfirst" value="${l.plan?.[0]?.d || ''}"></label><label>Anzahl Raten<input name="pcount" inputmode="numeric" value="${l.plan?.length || ''}"></label></div>
+      <p class="small muted">Zinsen: Restschuld × Zinssatz für den Zeitraum seit der letzten Rate (erster Zeitraum ab Auszahlung, angefangener Monat zählt voll). Werte kannst du an den Vertrag anpassen.</p>
+      <table class="list" id="pt"></table></fieldset>
     <label>Notiz<input name="note" value="${h(l.note || '')}" placeholder="z. B. Forward-Darlehen angefragt"></label>
     <div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Speichern</button></div></form>`, { wide: true });
+  let plan = structuredClone(l.plan || []);
+  const drawPlan = () => { $('#pt', d).innerHTML = plan.length ? `<tr><th>Termin</th><th class="num">Tilgung</th><th class="num">Zinsen</th><th class="num">Rate</th></tr>${plan.map((x, k) => `<tr><td>${dDE(x.d)}</td><td class="num"><input data-pt="${k}" data-k="tilg" inputmode="decimal" value="${num2(x.tilg)}"></td><td class="num"><input data-pt="${k}" data-k="zins" inputmode="decimal" value="${num2(x.zins)}"></td><td class="num">${eur(x.tilg + x.zins)}</td></tr>`).join('')}` : ''; };
+  const regen = () => { const f = $('#lf', d), amount = parseNum(f.amount.value) || Math.abs(m.balance(+f.acc.value || 0)), tilg = parseNum(f.ptilg.value), cnt = +f.pcount.value;
+    if (f.ptype.value === 'plan' && amount && tilg && cnt && f.pfirst.value && f.start.value) { plan = genPlan({ amount, start: f.start.value, rate: parseNum(f.rate.value) || 0, firstDue: f.pfirst.value, count: cnt, tilg }); drawPlan(); } };
+  drawPlan();
+  $('#lf', d).addEventListener('change', e => {
+    const t = e.target;
+    if (t.name === 'ptype') $('#pf', d).hidden = t.value !== 'plan';
+    if (['ptype', 'ptilg', 'pfirst', 'pcount', 'amount', 'start', 'rate'].includes(t.name)) regen();
+    if (t.dataset.pt) { plan[+t.dataset.pt][t.dataset.k] = parseNum(t.value) || 0; drawPlan(); }
+  });
   $('#lf', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     const v = { name: f.name.value.trim(), bank: f.bank.value.trim(), kind: f.kind.value, amount: parseNum(f.amount.value) || null, start: f.start.value || null, rate: f.rate.value ? parseNum(f.rate.value) : null,
-      payment: parseNum(f.payment.value) || null, fixedUntil: f.fixedUntil.value || null, extraPct: f.extraPct.value ? parseNum(f.extraPct.value) : null, note: f.note.value.trim() };
+      payment: parseNum(f.payment.value) || null, fixedUntil: f.fixedUntil.value || null, extraPct: f.extraPct.value ? parseNum(f.extraPct.value) : null, note: f.note.value.trim(),
+      intAcc: +f.intAcc.value || null, plan: f.ptype.value === 'plan' && plan.length ? plan : undefined };
+    if (v.intAcc && +f.acc.value && !m.sameEnt(v.intAcc, +f.acc.value)) return toast('Das Zinskonto muss zum selben Bereich gehören wie das Darlehen (Privat oder GmbH).', 'err');
     let acc = +f.acc.value || null;
     await Vt().saveMeta(meta => {
       if (!acc) { const le = M().hasGmbH && M().scope === 'g' ? 'g' : 'p', inLe = c => c.cls === 3 && (c.ent || 'p') === le;
@@ -322,7 +344,7 @@ export function dauerauftraege(view) {
 async function bookOne(r) { // vorzeitig buchen (einen Termin)
   const m = M(); const { splitPayment } = await import('./loans.js');
   const loan = r.loan && m.meta.loans.find(l => l.acc === r.to);
-  await Vt().saveTx([{ id: newId('t'), d: r.next, t: r.text, r: r.ref, f: [[r.from, r.amount, '']], o: loan ? splitPayment(m, loan, r.amount) : [[r.to, r.amount, '']], rec: r.id }]);
+  await Vt().saveTx([{ id: newId('t'), d: r.next, t: r.text, r: r.ref, f: [[r.from, r.amount, '']], o: loan ? splitPayment(m, loan, r.amount, r.next) : [[r.to, r.amount, '']], rec: r.id }]);
   await Vt().saveMeta(meta => { const x = meta.recur.find(y => y.id === r.id); x.last = x.next; x.next = m.nextDate(x); });
   toast('Gebucht');
 }
