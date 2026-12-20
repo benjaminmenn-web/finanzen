@@ -32,7 +32,7 @@ function proposal(m, y) {
     const v = MON.map((_, i) => Math.max(0, actual(m, a.id, src(i))));
     if (v.some(x => x > 0.5)) rows[a.id] = v.map(x => Math.round(x));
   }
-  for (const r of m.meta.recur.filter(r => !r.paused && r.next && m.isMoney(r.to) && m.isMoney(r.from))) {
+  for (const r of m.meta.recur.filter(r => !r.paused && r.next && m.isMoney(r.to) && m.isMoney(r.from) && m.ent(r.to) !== 'g' && m.ent(r.from) !== 'g')) {
     const v = rows[r.to] ? [...rows[r.to]] : Array(12).fill(0); let d = r.next, g = 0;
     while (d < y + '-01-01' && g++ < 400) d = m.nextDate(r, d);
     while (d <= y + '-12-31' && g++ < 800) { v[+d.slice(5, 7) - 1] += r.amount; d = m.nextDate(r, d); }

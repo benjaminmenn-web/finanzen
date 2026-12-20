@@ -197,7 +197,7 @@ function bindBudget(view, rows) {
 // ---------- Darlehen ----------
 export function darlehen(view) {
   const m = M();
-  const list = m.meta.loans.filter(l => !m.acc(l.acc)?.inactive).map(l => ({ l, i: loanInfo(m, l) }));
+  const list = m.meta.loans.filter(l => !m.acc(l.acc)?.inactive && m.inScope(l.acc)).map(l => ({ l, i: loanInfo(m, l) }));
   const ins = list.filter(x => x.l.kind === 'in'), outs = list.filter(x => x.l.kind === 'out');
   const sumRest = r2(ins.reduce((s, x) => s + x.i.rest, 0));
   view.innerHTML = `<div class="row between"><h1>Darlehen</h1><button id="nl">+ Darlehen</button></div>
@@ -323,7 +323,7 @@ function editProject(p) {
 // ---------- Daueraufträge ----------
 export function dauerauftraege(view) {
   const m = M(); const t = today();
-  const list = [...m.meta.recur].sort((a, b) => (a.paused - b.paused) || (a.next || '9') .localeCompare(b.next || '9'));
+  const list = m.meta.recur.filter(r => m.inScope(r.from) || m.inScope(r.to)).sort((a, b) => (a.paused - b.paused) || (a.next || '9') .localeCompare(b.next || '9'));
   const perMonth = r => r.period === 'Monat' ? r.amount / r.every : r.period === 'Jahr' ? r.amount / 12 / r.every : r.period === 'Quartal' ? r.amount / 3 / r.every : r.period === 'Woche' ? r.amount * 52 / 12 / r.every : 0;
   const out = r2(list.filter(r => !r.paused && m.isMoney(r.from) && !m.isMoney(r.to)).reduce((s, r) => s + perMonth(r), 0));
   const inc = r2(list.filter(r => !r.paused && m.isIncome(r.from)).reduce((s, r) => s + perMonth(r), 0));
@@ -453,7 +453,7 @@ export async function matchInbox() {
 // ---------- Belege ----------
 export function belege(view) {
   const m = M();
-  const withDocs = Vt().sortedTx().filter(t => t.docs?.length).slice(0, 200);
+  const withDocs = Vt().sortedTx().filter(t => t.docs?.length && m.txInScope(t)).slice(0, 200);
   const inbox = m.meta.inbox || [];
   view.innerHTML = `<h1>Belege</h1>
   <section class="card"><h2>Eingang</h2><p>Belege hier sammeln (PDF aus Händler-Apps, Fotos von Kassenbons). Am Handy geht es auch direkt aus der Händler-App: <b>Teilen → Finanzen</b>. Die App liest Betrag und Datum aus und hängt den Beleg automatisch an die passende Buchung. Was noch nicht passt, wartet hier – zum Beispiel bis der Kontoauszug importiert ist.</p>

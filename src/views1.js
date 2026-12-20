@@ -17,9 +17,9 @@ export function start(view) {
   const nw = m.netWorth();
   const money = m.accountsOf(2).map(a => ({ a, b: m.balance(a.id) })).filter(x => Math.abs(x.b) > 0.004 || x.a.id === m.meta.settings.defaultPay);
   const s = m.monthSummary(mon), sPrev = m.monthSummary(ym(addMonths(t, -1)));
-  const due = m.dueRecurring(t), soon = m.meta.recur.filter(r => !r.paused && r.next > t && r.next <= addMonths(t, 0).slice(0, 8) + '31').slice(0, 6);
+  const due = m.dueRecurring(t), soon = m.meta.recur.filter(r => !r.paused && (m.inScope(r.from) || m.inScope(r.to)) && r.next > t && r.next <= addMonths(t, 0).slice(0, 8) + '31').slice(0, 6);
   const over = m.budgetRows(mon).filter(b => b.budget > 0 && b.spent > b.budget).sort((a, b) => (b.spent - b.budget) - (a.spent - a.budget)).slice(0, 5);
-  const loanWarn = m.meta.loans.filter(l => !m.acc(l.acc)?.inactive && l.kind === 'in').map(l => ({ l, i: loanInfo(m, l) })).filter(x => x.i.warn || !x.l.fixedUntil && x.l.rate > 0 && Math.abs(x.i.bal) > 1);
+  const loanWarn = m.meta.loans.filter(l => !m.acc(l.acc)?.inactive && m.inScope(l.acc) && l.kind === 'in').map(l => ({ l, i: loanInfo(m, l) })).filter(x => x.i.warn || !x.l.fixedUntil && x.l.rate > 0 && Math.abs(x.i.bal) > 1);
   const open = m.accountsOf(2).map(a => ({ a, n: m.openCount(a.id) })).filter(x => x.n > 0).sort((a, b) => b.n - a.n);
   const series = m.months(24).map(mo => ({ l: monDE(mo), v: m.netWorth(mo + '-31').total }));
   view.innerHTML = `
