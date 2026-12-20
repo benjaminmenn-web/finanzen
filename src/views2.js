@@ -47,7 +47,7 @@ function drawImport() {
     <div class="row">${m.meta.settings.aiKey && open ? '<button id="ai">Offene per KI kontieren</button>' : ''}<button class="primary" id="go">Übernehmen</button></div></div>
   <table class="tx stack imp"><thead><tr><th>Datum</th><th>Umsatz</th><th class="num">Betrag</th><th>Aktion</th><th>Konto / Text</th></tr></thead><tbody>${rows.map(r => `
     <tr class="${r.action}"><td>${dDE(r.d)}</td><td>${h(r.payee)}<div class="small muted">${h(r.purpose.slice(0, 120))}</div></td><td class="num ${cls(r.amt)}">${eur(r.amt)}</td>
-    <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
+    <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken (${dDE(r.match.d)})</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
       ${r.why ? `<div class="small muted">${h(r.why)}</div>` : ''}</td>
     <td>${r.action === 'match' ? `<span class="small">${dDE(r.match.d)} · ${h(r.match.t)}</span>` : r.action === 'skip' ? '' : `
       ${pickHtml(`<select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc && m.sameEnt(a.id, imp.acc) })}</select>`)}${r.split ? '<span class="tag">aufgeteilt</span>' : ''}

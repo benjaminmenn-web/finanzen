@@ -82,7 +82,18 @@ export function propose(model, accId, stmtRows) {
   const ledger = model.ledgerRaw(accId);
   const used = new Set();
   const rules = model.meta.rules || [];
+  const near = new Set();
   return stmtRows.map((s, i) => {
+    const p = one(s, i);
+    // Kein Treffer in ±5 Tagen: gleicher Betrag bis 60 Tage entfernt, noch nicht abgeglichen → als „abhaken“ anbieten (nicht automatisch)
+    if (p.action === 'new') {
+      const c = ledger.filter(l => !used.has(l.tx.id) && !near.has(l.tx.id) && !l.tx.bank && Math.abs(l.amt - s.amt) < 0.005 && l.tx.d >= addDays(s.d, -60) && l.tx.d <= addDays(s.d, 60) && model.legStatus(l.tx, accId) !== 'R')
+        .sort((a, b) => Math.abs(Date.parse(a.tx.d) - Date.parse(s.d)) - Math.abs(Date.parse(b.tx.d) - Date.parse(s.d)))[0];
+      if (c) { p.match = c.tx; near.add(c.tx.id); p.why = 'gleicher Betrag schon gebucht am ' + c.tx.d.split('-').reverse().join('.') + ' – falls dieselbe: „abhaken“ wählen' + (p.why ? ' · ' + p.why : ''); }
+    }
+    return p;
+  });
+  function one(s, i) {
     const key = s.d + '|' + s.amt + '|' + s.payee + '|' + s.purpose;
     const p = { ...s, i, key, action: 'new', contra: null, text: '', ref: refFromType(s.type, s.amt), match: null, why: '' };
     // 1) passende vorhandene Buchung
@@ -108,7 +119,7 @@ export function propose(model, accId, stmtRows) {
     }
     p.text = cleanPayee(s.payee) || s.purpose.slice(0, 40);
     return p;
-  });
+  }
 }
 export function cleanPayee(s) { return (s || '').replace(/\b(gmbh|ag|kg|se|e\.?v\.?|sagt danke|co\.?)\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 40); }
 

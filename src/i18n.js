@@ -195,7 +195,7 @@ const P = [ // Muster für Texte mit Zahlen/Namen
   [/^Aufteilung stimmt nicht: Von (.+), An (.+), Betrag (.+)$/, 'Split does not add up: from $1, to $2, amount $3'],
   [/^wie „(.+)“$/, 'like “$1”'], [/^Aufteilung wie „(.+)“$/, 'split like “$1”'], [/^Regel „(.+)“$/, 'rule “$1”'],
   [/^alle (\d+) (.+)$/, 'every $1 $2'], [/^„(.+)“ schon jetzt für den (.+) buchen\?$/, 'Book “$1” now for $2?'],
-  [/^(\d+) neu$/, '$1 new'], [/^(\d+) Treffer – bitte wählen$/, '$1 matches – please choose'], [/^1 Buchung mischt Privat und GmbH\.$/, '1 transaction mixes Private and GmbH.'], [/^(\d+) Buchungen mischen Privat und GmbH\.$/, '$1 transactions mix Private and GmbH.'], [/^In (\d+) Buchungen aufgeteilt$/, 'Split into $1 transactions'], [/^(\d+) schon gebucht$/, '$1 already booked'],
+  [/^(\d+) neu$/, '$1 new'], [/^(\d+) Treffer – bitte wählen$/, '$1 matches – please choose'], [/^1 Buchung mischt Privat und GmbH\.$/, '1 transaction mixes Private and GmbH.'], [/^(\d+) Buchungen mischen Privat und GmbH\.$/, '$1 transactions mix Private and GmbH.'], [/^In (\d+) Buchungen aufgeteilt$/, 'Split into $1 transactions'], [/^gleicher Betrag schon gebucht am ([\d.]+) – falls dieselbe: „abhaken“ wählen(.*)$/, 'same amount already booked on $1 – if it is the same, choose “tick”$2'], [/^abhaken \(([\d.]+)\)$/, 'tick ($1)'], [/^(\d+) schon gebucht$/, '$1 already booked'],
   [/^Passend zu (.+)$/, 'Matching $1'], [/^Neueste Buchungen – auf eine Buchung klicken\.$/, 'Latest transactions – click a transaction.'],
   [/^Ordner (.+), letztes Backup (.+)$/, 'Folder $1, last backup $2'], [/^Wert erfassen: (.+)$/, 'Record value: $1'], [/^Budget (\d{4})$/, 'Budget $1']
 ];
