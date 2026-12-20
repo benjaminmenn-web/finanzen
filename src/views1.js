@@ -160,7 +160,7 @@ export function editTx(tx, preset = {}) {
   const showMix = () => { // Hinweis, wenn eine (alte) Buchung Privat und GmbH mischt
     const n = $('#mixN', d); if (!n) return;
     const mixed = m.isMixed(t); n.hidden = !mixed;
-    if (mixed) n.innerHTML = `Diese Buchung enthält Konten aus <b>Privat</b> und <b>${h(m.entName('g'))}</b>. Das ist nicht erlaubt: Ändere die Konten so, dass alle zu einem Bereich gehören${isNew ? '' : ', oder <button type="button" class="link" id="splitMix">teile sie in zwei Buchungen auf</button>'}.`;
+    if (mixed) n.innerHTML = `<b>Diese Buchung mischt Privat und GmbH.</b> <span>${isNew ? 'Bitte Konten aus nur einem Bereich wählen.' : 'Ändere die Konten so, dass alle zu einem Bereich gehören, oder teile sie auf:'}</span>${isNew ? '' : ' <button type="button" id="splitMix">In zwei Buchungen aufteilen</button>'}`;
   };
   const drawLegs = () => { $('#fL', d).innerHTML = legHtml('f', t.f); $('#oL', d).innerHTML = legHtml('o', t.o); check(); cc(); showMix(); };
   const amount = () => parseNum(f.amt.value);
@@ -275,10 +275,10 @@ export function editTx(tx, preset = {}) {
   // Gemischte Buchung in zwei Buchungen (je Bereich) aufteilen; das Geld läuft über je ein Gegenkonto
   const splitMixed = () => {
     const dd = modal(`<h2>Buchung aufteilen</h2>
-      <p>Aus dieser Buchung werden zwei: eine nur mit Privat-Konten und eine nur mit ${h(m.entName('g'))}-Konten. Wähle je ein Gegenkonto, über das das Geld zwischen den Bereichen läuft.</p>
+      <p>Aus dieser Buchung werden zwei: eine nur mit Privat-Konten und eine nur mit GmbH-Konten. Wähle je ein Gegenkonto, über das das Geld zwischen den Bereichen läuft.</p>
       <p class="small muted">Beispiele: Einzahlung Stammkapital → Privat „Beteiligung …“ / GmbH „Stammkapital“ · Darlehen an die GmbH → Privat „Verrechnungskonto GmbH“ / GmbH „Verrechnungskonto Gesellschafter“ · Ausschüttung → Privat „Dividenden“ / GmbH „Gewinnausschüttungen“.</p>
       <form id="sf"><label>Gegenkonto Privat${pickHtml(`<select name="p" required>${accOptions(m, null, { filter: a => m.ent(a.id) === 'p' })}</select>`)}</label>
-      <label>Gegenkonto ${h(m.entName('g'))}${pickHtml(`<select name="g" required>${accOptions(m, null, { filter: a => m.ent(a.id) === 'g' })}</select>`)}</label>
+      <label>Gegenkonto GmbH${pickHtml(`<select name="g" required>${accOptions(m, null, { filter: a => m.ent(a.id) === 'g' })}</select>`)}</label>
       <div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Aufteilen</button></div></form>`, { wide: true });
     bindPick(dd);
     $('#sf', dd).onsubmit = async e => {
@@ -342,7 +342,7 @@ export function konten(view) {
   const ytd = a => { let s = 0; const mm = m.flows().get(a.id); if (mm) for (const [mo, x] of mm) if (mo.startsWith(yr)) s += x; return m.clsOf(a.id) === 1 ? -s : s; };
   const mx = m.mixedTx();
   view.innerHTML = `<div class="row between"><h1>Konten</h1><a class="btn" href="#einstellungen/konten">Konten verwalten</a></div>
-  ${mx.length ? `<section class="card"><div class="note"><b>${mx.length} ${mx.length === 1 ? 'Buchung mischt' : 'Buchungen mischen'} Privat und ${h(m.entName('g'))}.</b> Das darf nicht sein: Öffne die Buchung und ändere die Konten oder teile sie in zwei Buchungen auf.</div><div id="mixL">${txTable(mx.slice(0, 100))}</div></section>` : ''}
+  ${mx.length ? `<section class="card"><div class="note"><b>${mx.length} ${mx.length === 1 ? 'Buchung mischt' : 'Buchungen mischen'} Privat und GmbH.</b> <span>Das darf nicht sein: Öffne die Buchung und ändere die Konten oder teile sie in zwei Buchungen auf.</span></div><div id="mixL">${txTable(mx.slice(0, 100))}</div></section>` : ''}
   <div class="grid">${sect(2, 'Geldkonten')}${sect(3, 'Darlehen')}${sect(5, 'Vermögenswerte', a => m.assetValue(a.id))}${m.accountsOf(8).length ? sect(8, 'Eigenkapital', a => -m.balance(a.id)) : ''}${sect(7, 'Projekte (Ausgaben gesamt)')}
   ${sect(4, 'Ausgaben ' + yr, ytd)}${sect(1, 'Einnahmen ' + yr, ytd)}</div>`;
   if (mx.length) bindTxRows($('#mixL'));

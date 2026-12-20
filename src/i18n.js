@@ -5,7 +5,15 @@ const D = {
   // Navigation & Allgemein
   'Übersicht': 'Overview', 'Buchungen': 'Transactions', 'Konten': 'Accounts', 'Bank-Import': 'Bank import', 'Budgets': 'Budgets', 'Cashflow-Plan': 'Cash flow plan',
   'Darlehen': 'Loans', 'Projekte': 'Projects', 'Daueraufträge': 'Standing orders', 'Auswertung': 'Reports', 'Belege': 'Receipts', 'Einstellungen': 'Settings',
-  'Mehr': 'More', 'Eigenkapital': 'Equity', 'Buchung aufteilen': 'Split transaction', 'Aufteilen': 'Split', 'GmbH-Konten ergänzen': 'Add company accounts', 'Anlegen': 'Create', 'vorhanden': 'exists', 'Konto suchen …': 'Search account …', 'Kein Treffer': 'No match', 'Sperren': 'Lock', '+ Buchung': '+ Transaction', 'Finanzen': 'Finances', 'Start': 'Start', 'Nur dieses Gerät': 'This device only',
+  'Mehr': 'More', 'Diese Buchung mischt Privat und GmbH.': 'This transaction mixes Private and GmbH.',
+  'Bitte Konten aus nur einem Bereich wählen.': 'Please choose accounts from one area only.',
+  'Ändere die Konten so, dass alle zu einem Bereich gehören, oder teile sie auf:': 'Change the accounts so they all belong to one area, or split it:',
+  'In zwei Buchungen aufteilen': 'Split into two transactions',
+  'Das darf nicht sein: Öffne die Buchung und ändere die Konten oder teile sie in zwei Buchungen auf.': 'This is not allowed: open the transaction and change the accounts or split it into two transactions.',
+  'Aus dieser Buchung werden zwei: eine nur mit Privat-Konten und eine nur mit GmbH-Konten. Wähle je ein Gegenkonto, über das das Geld zwischen den Bereichen läuft.': 'This transaction becomes two: one with private accounts only and one with GmbH accounts only. Choose one contra account on each side through which the money moves between the areas.',
+  'Gegenkonto Privat': 'Contra account Private', 'Gegenkonto GmbH': 'Contra account GmbH',
+  'Privat und GmbH dürfen nicht in einer Buchung gemischt werden – bitte Konten anpassen oder aufteilen.': 'Private and GmbH must never be mixed in one transaction – please change the accounts or split it.',
+  'Von und An müssen zum selben Bereich gehören (Privat oder GmbH).': 'From and To must belong to the same area (Private or GmbH).', 'Eigenkapital': 'Equity', 'Buchung aufteilen': 'Split transaction', 'Aufteilen': 'Split', 'GmbH-Konten ergänzen': 'Add company accounts', 'Anlegen': 'Create', 'vorhanden': 'exists', 'Konto suchen …': 'Search account …', 'Kein Treffer': 'No match', 'Sperren': 'Lock', '+ Buchung': '+ Transaction', 'Finanzen': 'Finances', 'Start': 'Start', 'Nur dieses Gerät': 'This device only',
   'Speichern': 'Save', 'Abbrechen': 'Cancel', 'Löschen': 'Delete', 'Bearbeiten': 'Edit', 'bearbeiten': 'edit', 'Hinzufügen': 'Add', 'Weiter': 'Continue', 'Schließen': 'Close',
   'Gespeichert': 'Saved', 'Gelöscht': 'Deleted', 'Übernehmen': 'Apply', 'Ändern': 'Change', 'Kopieren': 'Copy', 'Kopiert': 'Copied', 'Drucken': 'Print', 'Herunterladen': 'Download',
   'alle': 'all', 'keine': 'none', 'Alle': 'All', 'nur': 'only', 'von': 'of', 'bis': 'to', 'am': 'on', 'Summe': 'Total', 'Name': 'Name', 'Text': 'Text', 'Datum': 'Date', 'Betrag': 'Amount',
@@ -186,7 +194,7 @@ const P = [ // Muster für Texte mit Zahlen/Namen
   [/^Aufteilung stimmt nicht: Von (.+), An (.+), Betrag (.+)$/, 'Split does not add up: from $1, to $2, amount $3'],
   [/^wie „(.+)“$/, 'like “$1”'], [/^Aufteilung wie „(.+)“$/, 'split like “$1”'], [/^Regel „(.+)“$/, 'rule “$1”'],
   [/^alle (\d+) (.+)$/, 'every $1 $2'], [/^„(.+)“ schon jetzt für den (.+) buchen\?$/, 'Book “$1” now for $2?'],
-  [/^(\d+) neu$/, '$1 new'], [/^(\d+) Treffer – bitte wählen$/, '$1 matches – please choose'], [/^(\d+) schon gebucht$/, '$1 already booked'],
+  [/^(\d+) neu$/, '$1 new'], [/^(\d+) Treffer – bitte wählen$/, '$1 matches – please choose'], [/^1 Buchung mischt Privat und GmbH\.$/, '1 transaction mixes Private and GmbH.'], [/^(\d+) Buchungen mischen Privat und GmbH\.$/, '$1 transactions mix Private and GmbH.'], [/^In (\d+) Buchungen aufgeteilt$/, 'Split into $1 transactions'], [/^(\d+) schon gebucht$/, '$1 already booked'],
   [/^Passend zu (.+)$/, 'Matching $1'], [/^Neueste Buchungen – auf eine Buchung klicken\.$/, 'Latest transactions – click a transaction.'],
   [/^Ordner (.+), letztes Backup (.+)$/, 'Folder $1, last backup $2'], [/^Wert erfassen: (.+)$/, 'Record value: $1'], [/^Budget (\d{4})$/, 'Budget $1']
 ];
