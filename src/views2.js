@@ -5,7 +5,7 @@ import { today, ym, r2, txAmount, addMonths } from './model.js';
 import { newId } from './vault.js';
 import { encryptJSON, decryptJSON } from './crypto.js';
 import { loanInfo, genPlan, splitPayment as splitLoan, interestAccOf } from './loans.js';
-import { readStatement, propose, toTx } from './bankimport.js';
+import { readStatement, propose, toTx, bankKeys } from './bankimport.js';
 import { categorize, readReceipt } from './ai.js';
 import { analyzeFile, findMatch, splitFromItems, itemKey } from './receipts.js';
 import { classifyItems } from './ai.js';
@@ -28,7 +28,7 @@ async function loadDraft() {
   try {
     const s = localStorage.getItem(DRAFT); if (!s) return null;
     const d = await decryptJSON(Vt().dek, s, DRAFT);
-    const keys = new Set([...Vt().tx.values()].map(t => t.bank).filter(Boolean));
+    const keys = new Set([...Vt().tx.values()].flatMap(t => bankKeys(t)));
     for (const r of d.rows) {
       r.match = r.match ? Vt().tx.get(r.match) || null : null;
       if (r.action === 'match' && !r.match) r.action = 'new';
@@ -112,7 +112,9 @@ function drawImport() {
     const neu = rows.filter(r => r.action === 'new' && r.contra), rest = rows.filter(r => r.action === 'new' && !r.contra);
     if (!neu.length && !rows.some(r => r.action === 'match')) return toast('Noch nichts zu übernehmen: gib Umsätzen ein Konto oder hake gebuchte ab.', 'err');
     const ups = [];
-    for (const r of rows.filter(r => r.action === 'match')) { const t = structuredClone(r.match); for (const l of [...t.f, ...t.o]) if (l[0] === imp.acc) l[2] = 'R'; t.bank = r.key; ups.push(t); }
+    const byTx = new Map(); // mehrere Bankzeilen können dieselbe Buchung abhaken
+    for (const r of rows.filter(r => r.action === 'match')) { const t = byTx.get(r.match.id) || structuredClone(r.match); for (const l of [...t.f, ...t.o]) if (l[0] === imp.acc) l[2] = 'R'; const k = [...new Set([...bankKeys(t), r.key])]; t.bank = k.length === 1 ? k[0] : k; byTx.set(t.id, t); }
+    ups.push(...byTx.values());
     for (const r of neu) ups.push(toTx(m, imp.acc, r));
     await Vt().saveTx(ups);
     const newRules = neu.filter(r => r.rule).map(r => ({ id: newId('rule'), q: (r.payee || r.purpose).slice(0, 40), acc: r.contra, text: r.text, sign: Math.sign(r.amt) }));

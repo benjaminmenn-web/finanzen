@@ -86,27 +86,39 @@ export function propose(model, accId, stmtRows) {
   const used = new Set();
   const rules = model.meta.rules || [];
   const near = new Set();
-  return stmtRows.map((s, i) => {
-    const p = one(s, i);
-    // Kein Treffer in ±5 Tagen: gleicher Betrag bis 60 Tage entfernt, noch nicht abgeglichen → als „abhaken“ anbieten (nicht automatisch)
-    if (p.action === 'new') {
-      const c = ledger.filter(l => !used.has(l.tx.id) && !near.has(l.tx.id) && !l.tx.bank && Math.abs(l.amt - s.amt) < 0.005 && l.tx.d >= addDays(s.d, -60) && l.tx.d <= addDays(s.d, 60) && model.legStatus(l.tx, accId) !== 'R')
-        .sort((a, b) => Math.abs(Date.parse(a.tx.d) - Date.parse(s.d)) - Math.abs(Date.parse(b.tx.d) - Date.parse(s.d)))[0];
-      if (c) { p.match = c.tx; near.add(c.tx.id); p.why = 'gleicher Betrag schon gebucht am ' + c.tx.d.split('-').reverse().join('.') + ' – falls dieselbe: „abhaken“ wählen' + (p.why ? ' · ' + p.why : ''); }
-    }
-    return p;
-  });
+  const open = l => !used.has(l.tx.id) && !bankKeys(l.tx).length && model.legStatus(l.tx, accId) !== 'R';
+  const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+  const dist = (l, s) => Math.min(days(l.tx.d, s.d), s.cd ? days(l.tx.d, s.cd) : 99); // Buchungs- oder Kaufdatum (Karte)
+  const out = stmtRows.map((s, i) => one({ ...s, cd: cardDate(s) }, i));
+  // Eine selbst erfasste Buchung für zwei Bankzeilen desselben Empfängers (z. B. Kartenzahlung + Auslandsentgelt, zwei Verträge)
+  const rest = out.filter(p => p.action === 'new');
+  for (let a = 0; a < rest.length; a++) for (let b = a + 1; b < rest.length; b++) {
+    const x = rest[a], y = rest[b];
+    if (x.action !== 'new' || y.action !== 'new' || Math.sign(x.amt) !== Math.sign(y.amt) || !x.payee || norm(x.payee) !== norm(y.payee) || days(x.d, y.d) > 3) continue;
+    const sum = r2(x.amt + y.amt);
+    const l = ledger.filter(l => open(l) && Math.abs(l.amt - sum) < 0.005 && Math.min(dist(l, x), dist(l, y)) <= 5).sort((u, v) => dist(u, x) - dist(v, x))[0];
+    if (!l) continue;
+    used.add(l.tx.id);
+    for (const p of [x, y]) { p.match = l.tx; p.action = 'match'; p.why = 'schon gebucht (zusammen ' + String(Math.abs(sum)).replace('.', ',') + ' €)'; }
+  }
+  // Kein Treffer in ±5 Tagen: gleicher Betrag bis 60 Tage entfernt, noch nicht abgeglichen → als „abhaken“ anbieten (nicht automatisch)
+  for (const p of out) {
+    if (p.action !== 'new') continue;
+    const c = ledger.filter(l => open(l) && !near.has(l.tx.id) && Math.abs(l.amt - p.amt) < 0.005 && dist(l, p) <= 60).sort((u, v) => dist(u, p) - dist(v, p))[0];
+    if (c) { p.match = c.tx; near.add(c.tx.id); p.why = 'gleicher Betrag schon gebucht am ' + c.tx.d.split('-').reverse().join('.') + ' – falls dieselbe: „abhaken“ wählen' + (p.why ? ' · ' + p.why : ''); }
+  }
+  return out;
   function one(s, i) {
     const key = s.d + '|' + s.amt + '|' + s.payee + '|' + s.purpose;
     const p = { ...s, i, key, action: 'new', contra: null, text: '', ref: refFromType(s.type, s.amt), match: null, why: '' };
     // 1) passende vorhandene Buchung
-    const cand = ledger.filter(l => !used.has(l.tx.id) && Math.abs(l.amt - s.amt) < 0.005 && l.tx.d >= addDays(s.d, -5) && l.tx.d <= addDays(s.d, 5) && model.legStatus(l.tx, accId) !== 'R');
+    const cand = ledger.filter(l => !used.has(l.tx.id) && Math.abs(l.amt - s.amt) < 0.005 && dist(l, s) <= 5 && model.legStatus(l.tx, accId) !== 'R');
     if (cand.length) {
-      cand.sort((a, b) => Math.abs(Date.parse(a.tx.d) - Date.parse(s.d)) - Math.abs(Date.parse(b.tx.d) - Date.parse(s.d)));
+      cand.sort((a, b) => dist(a, s) - dist(b, s));
       p.match = cand[0].tx; used.add(p.match.id); p.action = 'match'; p.why = 'schon gebucht';
       return p;
     }
-    const already = ledger.find(l => Math.abs(l.amt - s.amt) < 0.005 && l.tx.d === s.d && l.tx.bank === key);
+    const already = ledger.find(l => bankKeys(l.tx).includes(key));
     if (already) { p.action = 'skip'; p.why = 'bereits importiert'; return p; }
     const hay = s.payee + ' ' + s.purpose;
     const nh = norm(hay);
@@ -123,6 +135,15 @@ export function propose(model, accId, stmtRows) {
     p.text = cleanPayee(s.payee) || s.purpose.slice(0, 40);
     return p;
   }
+}
+// Bankschlüssel einer Buchung (eine Buchung kann mehrere Bankzeilen abdecken)
+export const bankKeys = t => !t.bank ? [] : Array.isArray(t.bank) ? t.bank : [t.bank];
+// Kaufdatum aus Kartenumsätzen („… KAUFUMSATZ 07.12 …“), Jahr passend zum Buchungsdatum
+export function cardDate(s) {
+  const m = ((s.purpose || '') + ' ' + (s.payee || '')).match(/(?:KAUFUMSATZ|GUTSCHRIFTSBELEG|BARGELDAUSZAHLUNG|AUSZAHLUNG)\s+(\d{2})\.(\d{2})\b/i);
+  if (!m || !s.d) return null;
+  let y = +s.d.slice(0, 4); if (+m[2] > +s.d.slice(5, 7)) y--;
+  return `${y}-${m[2]}-${m[1]}`;
 }
 export function cleanPayee(s) { return (s || '').replace(/\b(gmbh|ag|kg|se|e\.?v\.?|sagt danke|co\.?)\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 40); }
 
