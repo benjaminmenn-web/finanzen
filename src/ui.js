@@ -26,6 +26,8 @@ export function modal(html, { wide = false, onClose } = {}) {
   d.addEventListener('click', e => { if (e.target.closest('[data-close]')) d.close(); });
   d.addEventListener('close', () => { d.remove(); onClose && onClose(); });
   d.showModal();
+  // Suchfeld nicht automatisch fokussieren – sonst springt am Handy sofort die Tastatur auf
+  const fa = document.activeElement; if (fa?.classList?.contains('pickq') || (fa?.matches?.('input,textarea') && !fa.autofocus && matchMedia('(pointer:coarse)').matches)) fa.blur();
   return d;
 }
 export function confirmBox(text, { ok = 'OK', danger = false } = {}) {
