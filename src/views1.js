@@ -127,11 +127,18 @@ export function bindTxRows(el) { el.addEventListener('click', e => { const tr = 
 export function editTx(tx, preset = {}) {
   const m = M(), isNew = !tx;
   const settings = m.meta.settings;
-  const t = tx ? structuredClone(tx) : { id: newId('t'), d: today(), t: '', r: 'Karte', f: [[m.payAcc() || '', 0, '']], o: [['', 0, '']], ...preset };
+  // Bereich der Buchung (Privat / GmbH): Konten verschiedener Bereiche dürfen nie gemischt werden
+  const hasG = m.hasGmbH;
+  const firstAcc = [...(tx?.f || preset.f || []), ...(tx?.o || preset.o || [])].find(l => l[0])?.[0];
+  let ent = firstAcc ? m.ent(firstAcc) : m.scope === 'g' ? 'g' : 'p';
+  const inEnt = id => !hasG || m.ent(id) === ent;
+  const t = tx ? structuredClone(tx) : { id: newId('t'), d: today(), t: '', r: 'Karte', f: [[m.payAcc(ent) || '', 0, '']], o: [['', 0, '']], ...preset };
   let docs = t.docs ? [...t.docs] : [];
   const pending = [];
   const amt0 = txAmount(t) || '';
   const d = modal(`<h2>${isNew ? 'Neue Buchung' : 'Buchung bearbeiten'}</h2>
+  ${hasG ? `<div class="row entrow"><span class="small muted">Bereich</span><div class="seg" id="entSeg">${['p', 'g'].map(e => `<button type="button" data-ent="${e}" class="${e === ent ? 'on' : ''}">${h(m.entName(e))}</button>`).join('')}</div></div>
+  <div class="note" id="mixN" hidden></div>` : ''}
   <form id="tf" autocomplete="off">
     <div class="g2"><label>Betrag<input name="amt" inputmode="decimal" value="${amt0 ? num2(amt0) : ''}" required class="amt" placeholder="0,00"></label>
     <label>Datum<input type="date" name="d" value="${t.d}" required></label></div>
@@ -149,8 +156,13 @@ export function editTx(tx, preset = {}) {
       <div class="row"><button type="button" data-close>Abbrechen</button>${isNew ? '<button type="submit" name="again" value="1">Speichern + neu</button>' : ''}<button type="submit" class="primary">Speichern</button></div></div>
   </form>`, { wide: true });
   const f = $('#tf', d);
-  const legHtml = (side, legs) => legs.map((l, i) => `<div class="leg">${pickHtml(`<select data-s="${side}" data-i="${i}" required>${accOptions(m, l[0] || null)}</select>`)}${legs.length > 1 ? `<input data-a="${side}" data-i="${i}" inputmode="decimal" value="${l[1] ? num2(l[1]) : ''}" placeholder="Betrag"><button type="button" class="link" data-rm="${side}" data-i="${i}">×</button>` : ''}</div>`).join('');
-  const drawLegs = () => { $('#fL', d).innerHTML = legHtml('f', t.f); $('#oL', d).innerHTML = legHtml('o', t.o); check(); cc(); };
+  const legHtml = (side, legs) => legs.map((l, i) => `<div class="leg">${pickHtml(`<select data-s="${side}" data-i="${i}" required>${accOptions(m, l[0] || null, { filter: a => inEnt(a.id) || a.id === l[0] })}</select>`)}${legs.length > 1 ? `<input data-a="${side}" data-i="${i}" inputmode="decimal" value="${l[1] ? num2(l[1]) : ''}" placeholder="Betrag"><button type="button" class="link" data-rm="${side}" data-i="${i}">×</button>` : ''}</div>`).join('');
+  const showMix = () => { // Hinweis, wenn eine (alte) Buchung Privat und GmbH mischt
+    const n = $('#mixN', d); if (!n) return;
+    const mixed = m.isMixed(t); n.hidden = !mixed;
+    if (mixed) n.innerHTML = `Diese Buchung enthält Konten aus <b>Privat</b> und <b>${h(m.entName('g'))}</b>. Das ist nicht erlaubt: Ändere die Konten so, dass alle zu einem Bereich gehören${isNew ? '' : ', oder <button type="button" class="link" id="splitMix">teile sie in zwei Buchungen auf</button>'}.`;
+  };
+  const drawLegs = () => { $('#fL', d).innerHTML = legHtml('f', t.f); $('#oL', d).innerHTML = legHtml('o', t.o); check(); cc(); showMix(); };
   const amount = () => parseNum(f.amt.value);
   const fill = () => { const a = amount(); for (const s of ['f', 'o']) { if (t[s].length === 1) t[s][0][1] = a; else { const rest = r2(a - t[s].slice(1).reduce((x, l) => x + (l[1] || 0), 0)); t[s][0][1] = rest; const inp = $(`input[data-a="${s}"][data-i="0"]`, d); if (inp) inp.value = num2(rest); } } check(); };
   const check = () => {
@@ -182,7 +194,7 @@ export function editTx(tx, preset = {}) {
     $('#itW', d).hidden = !items.length; if (!items.length) return;
     const unk = items.filter(i => !(m.meta.itemMap || {})[itemKey(i.name)]).length;
     $('#itS', d).textContent = `${items.length} Positionen${unk ? ` · ${unk} neu – bitte Konto prüfen` : ' · alle bekannt'}`;
-    $('#itL', d).innerHTML = `<table class="list">${items.map((i, k) => `<tr><td>${h(i.name)}</td><td class="num">${eur(i.amt)}</td><td>${pickHtml(`<select data-it="${k}">${accOptions(m, i.acc, { filter: a => m.isExpense(a.id) || m.clsOf(a.id) === 7 })}</select>`)}</td></tr>`).join('')}</table><p class="small muted">Die App merkt sich die Zuordnung je Artikel für künftige Belege.</p>`;
+    $('#itL', d).innerHTML = `<table class="list">${items.map((i, k) => `<tr><td>${h(i.name)}</td><td class="num">${eur(i.amt)}</td><td>${pickHtml(`<select data-it="${k}">${accOptions(m, i.acc, { filter: a => (m.isExpense(a.id) || m.clsOf(a.id) === 7) && inEnt(a.id) })}</select>`)}</td></tr>`).join('')}</table><p class="small muted">Die App merkt sich die Zuordnung je Artikel für künftige Belege.</p>`;
   };
   d.addEventListener('change', e => { const k = e.target.dataset.it; if (k != null) { items[+k].acc = +e.target.value || null; applyItems(); } });
   bindPick(d);
@@ -192,17 +204,27 @@ export function editTx(tx, preset = {}) {
     if (!isNew) return; const last = m.suggestFromText(f.t.value); if (!last) return;
     const a = amount() || txAmount(last), tot = txAmount(last);
     // Inaktive Konten (z. B. alte Kreditkarte) nicht übernehmen: Zahlkonto bleibt das gewählte, sonst leer zum Auswählen
-    const cur = t.f.length === 1 && t.f[0][0] && !m.acc(t.f[0][0])?.inactive ? t.f[0][0] : m.payAcc();
-    const live = (id, money) => !m.acc(id)?.inactive ? id : money && m.isMoney(id) ? cur : '';
+    // Konten aus dem anderen Bereich (Privat/GmbH) ebenfalls nicht übernehmen
+    const cur = t.f.length === 1 && t.f[0][0] && !m.acc(t.f[0][0])?.inactive && inEnt(t.f[0][0]) ? t.f[0][0] : m.payAcc(ent);
+    const live = (id, money) => !m.acc(id)?.inactive && inEnt(id) ? id : money && m.isMoney(id) ? cur : '';
     const scale = (legs, money) => legs.map(l => [live(l[0], money), r2(l[1] / tot * a), '']);
     t.f = scale(last.f, true); t.o = scale(last.o, false); t.r = last.r; f.r.value = last.r;
     if (!amount()) f.amt.value = num2(a);
     drawLegs(); fill();
   });
-  d.addEventListener('change', e => { const s = e.target.dataset.s; if (s) { t[s][+e.target.dataset.i][0] = +e.target.value || ''; cc(); } });
+  d.addEventListener('change', e => { const s = e.target.dataset.s; if (s) { t[s][+e.target.dataset.i][0] = +e.target.value || ''; cc(); showMix(); } });
   d.addEventListener('input', e => { const s = e.target.dataset.a; if (s) { t[s][+e.target.dataset.i][1] = parseNum(e.target.value) || 0; if (+e.target.dataset.i > 0) fill(); else check(); } });
   d.addEventListener('click', async e => {
     const b = e.target;
+    if (b.dataset.ent && b.dataset.ent !== ent) { // Bereich wechseln: Konten des anderen Bereichs leeren
+      ent = b.dataset.ent; $$('#entSeg button', d).forEach(x => x.classList.toggle('on', x.dataset.ent === ent));
+      const a = amount() || 0;
+      t.f = t.f.every(l => !l[0] || !inEnt(l[0])) ? [[m.payAcc(ent) || '', a, '']] : t.f.map(l => inEnt(l[0]) ? l : ['', l[1], '']);
+      t.o = t.o.map(l => l[0] && inEnt(l[0]) ? l : ['', l[1], '']);
+      for (const i of items) if (i.acc && !inEnt(i.acc)) i.acc = null;
+      drawLegs(); if (items.length) drawItems(); fill();
+    }
+    if (b.id === 'splitMix') splitMixed();
     if (b.dataset.add) { t[b.dataset.add].push(['', 0, '']); drawLegs(); fill(); }
     if (b.dataset.rm) { t[b.dataset.rm].splice(+b.dataset.i, 1); drawLegs(); fill(); }
     if (b.dataset.rmdoc) { docs.splice(+b.dataset.rmdoc, 1); drawDocs(); }
@@ -211,9 +233,9 @@ export function editTx(tx, preset = {}) {
     if (b.dataset.ai) {
       b.textContent = 'liest …';
       try {
-        const r = await readReceipt(m.meta.settings, pending[+b.dataset.ai], m.accountsOf(4));
+        const r = await readReceipt(m.meta.settings, pending[+b.dataset.ai], m.accountsOf(4).filter(a => inEnt(a.id)));
         if (r.total) f.amt.value = num2(r.total); if (r.date) f.d.value = r.date; if (r.merchant && !f.t.value) f.t.value = r.merchant;
-        if (r.split?.length) { t.o = r.split.filter(s => m.acc(+s.acc)).map(s => [+s.acc, r2(s.amount), '']); if (!t.o.length) t.o = [['', 0, '']]; }
+        if (r.split?.length) { t.o = r.split.filter(s => m.acc(+s.acc) && inEnt(+s.acc)).map(s => [+s.acc, r2(s.amount), '']); if (!t.o.length) t.o = [['', 0, '']]; }
         drawLegs(); fill(); b.textContent = 'gelesen';
       } catch (err) { toast(err.message, 'err'); b.textContent = 'KI lesen'; }
     }
@@ -250,10 +272,40 @@ export function editTx(tx, preset = {}) {
     if (!(await confirmBox('Diese Buchung löschen?', { ok: 'Löschen', danger: true }))) return;
     await Vt().saveTx([], [t.id]); for (const x of docs) Vt().delFile(x).catch(() => {}); d.close(); toast('Gelöscht');
   });
+  // Gemischte Buchung in zwei Buchungen (je Bereich) aufteilen; das Geld läuft über je ein Gegenkonto
+  const splitMixed = () => {
+    const dd = modal(`<h2>Buchung aufteilen</h2>
+      <p>Aus dieser Buchung werden zwei: eine nur mit Privat-Konten und eine nur mit ${h(m.entName('g'))}-Konten. Wähle je ein Gegenkonto, über das das Geld zwischen den Bereichen läuft.</p>
+      <p class="small muted">Beispiele: Einzahlung Stammkapital → Privat „Beteiligung …“ / GmbH „Stammkapital“ · Darlehen an die GmbH → Privat „Verrechnungskonto GmbH“ / GmbH „Verrechnungskonto Gesellschafter“ · Ausschüttung → Privat „Dividenden“ / GmbH „Gewinnausschüttungen“.</p>
+      <form id="sf"><label>Gegenkonto Privat${pickHtml(`<select name="p" required>${accOptions(m, null, { filter: a => m.ent(a.id) === 'p' })}</select>`)}</label>
+      <label>Gegenkonto ${h(m.entName('g'))}${pickHtml(`<select name="g" required>${accOptions(m, null, { filter: a => m.ent(a.id) === 'g' })}</select>`)}</label>
+      <div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Aufteilen</button></div></form>`, { wide: true });
+    bindPick(dd);
+    $('#sf', dd).onsubmit = async e => {
+      e.preventDefault(); fill(); if (!check()) return toast('Beträge prüfen', 'err');
+      const cp = { p: +e.target.p.value, g: +e.target.g.value };
+      const base = { d: f.d.value, t: f.t.value.trim(), r: f.r.value, n: f.n.value.trim() || undefined };
+      const parts = [];
+      for (const e2 of ['p', 'g']) {
+        const F = t.f.filter(l => l[0] && m.ent(l[0]) === e2).map(l => [l[0], r2(l[1]), l[2] || '']);
+        const O = t.o.filter(l => l[0] && m.ent(l[0]) === e2).map(l => [l[0], r2(l[1]), l[2] || '']);
+        if (!F.length && !O.length) continue;
+        const sf = r2(F.reduce((s, l) => s + l[1], 0)), so = r2(O.reduce((s, l) => s + l[1], 0));
+        if (sf > so) O.push([cp[e2], r2(sf - so), '']); else if (so > sf) F.push([cp[e2], r2(so - sf), '']);
+        parts.push({ f: F, o: O });
+      }
+      const out = parts.map((x, i) => i === 0
+        ? { ...t, ...base, f: x.f, o: x.o, items: undefined, docs: docs.length ? docs : undefined }
+        : { ...base, id: newId('t'), f: x.f, o: x.o });
+      try { await Vt().saveTx(out); dd.close(); d.close(); toast('In ' + out.length + ' Buchungen aufgeteilt'); }
+      catch (err) { toast(err.message, 'err'); }
+    };
+  };
   f.onsubmit = async e => {
     e.preventDefault(); fill();
     if (!check()) return toast('Beträge prüfen', 'err');
     if ([...t.f, ...t.o].some(l => !l[0])) return toast('Bitte alle Konten wählen', 'err');
+    if (m.isMixed(t)) return toast('Privat und GmbH dürfen nicht in einer Buchung gemischt werden – bitte Konten anpassen oder aufteilen.', 'err');
     const again = e.submitter?.name === 'again';
     const btns = $$('button[type=submit]', d); btns.forEach(b => b.disabled = true);
     try {
@@ -288,9 +340,12 @@ export function konten(view) {
   };
   const yr = today().slice(0, 4);
   const ytd = a => { let s = 0; const mm = m.flows().get(a.id); if (mm) for (const [mo, x] of mm) if (mo.startsWith(yr)) s += x; return m.clsOf(a.id) === 1 ? -s : s; };
+  const mx = m.mixedTx();
   view.innerHTML = `<div class="row between"><h1>Konten</h1><a class="btn" href="#einstellungen/konten">Konten verwalten</a></div>
-  <div class="grid">${sect(2, 'Geldkonten')}${sect(3, 'Darlehen')}${sect(5, 'Vermögenswerte', a => m.assetValue(a.id))}${sect(7, 'Projekte (Ausgaben gesamt)')}
+  ${mx.length ? `<section class="card"><div class="note"><b>${mx.length} ${mx.length === 1 ? 'Buchung mischt' : 'Buchungen mischen'} Privat und ${h(m.entName('g'))}.</b> Das darf nicht sein: Öffne die Buchung und ändere die Konten oder teile sie in zwei Buchungen auf.</div><div id="mixL">${txTable(mx.slice(0, 100))}</div></section>` : ''}
+  <div class="grid">${sect(2, 'Geldkonten')}${sect(3, 'Darlehen')}${sect(5, 'Vermögenswerte', a => m.assetValue(a.id))}${m.accountsOf(8).length ? sect(8, 'Eigenkapital', a => -m.balance(a.id)) : ''}${sect(7, 'Projekte (Ausgaben gesamt)')}
   ${sect(4, 'Ausgaben ' + yr, ytd)}${sect(1, 'Einnahmen ' + yr, ytd)}</div>`;
+  if (mx.length) bindTxRows($('#mixL'));
 }
 
 // ---------- Kontoauszug + Abgleich ----------

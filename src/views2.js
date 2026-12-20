@@ -50,7 +50,7 @@ function drawImport() {
     <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
       ${r.why ? `<div class="small muted">${h(r.why)}</div>` : ''}</td>
     <td>${r.action === 'match' ? `<span class="small">${dDE(r.match.d)} · ${h(r.match.t)}</span>` : r.action === 'skip' ? '' : `
-      ${pickHtml(`<select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc })}</select>`)}${r.split ? '<span class="tag">aufgeteilt</span>' : ''}
+      ${pickHtml(`<select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc && m.sameEnt(a.id, imp.acc) })}</select>`)}${r.split ? '<span class="tag">aufgeteilt</span>' : ''}
       <input data-txt="${r.i}" value="${h(r.text)}" placeholder="Buchungstext">
       <label class="check small"><input type="checkbox" data-rule="${r.i}" ${r.rule ? 'checked' : ''}> als Regel merken</label>`}</td></tr>`).join('')}</tbody></table></section>`;
   el.onchange = e => {
@@ -201,8 +201,9 @@ function editLoan(l) {
       payment: parseNum(f.payment.value) || null, fixedUntil: f.fixedUntil.value || null, extraPct: f.extraPct.value ? parseNum(f.extraPct.value) : null, note: f.note.value.trim() };
     let acc = +f.acc.value || null;
     await Vt().saveMeta(meta => {
-      if (!acc) { const cat = meta.cats.find(c => c.cls === 3 && (v.kind === 'in' ? /aufgenommen/i.test(c.name) : /verliehen/i.test(c.name))) || meta.cats.find(c => c.cls === 3);
-        acc = Math.max(...meta.accounts.map(a => a.id)) + 1; meta.accounts.push({ id: acc, cat: cat.id, name: v.name, inactive: false, ob: v.kind === 'in' ? -(v.amount || 0) : (v.amount || 0), obDate: v.start, iban: '', bic: '' }); }
+      if (!acc) { const le = M().hasGmbH && M().scope === 'g' ? 'g' : 'p', inLe = c => c.cls === 3 && (c.ent || 'p') === le;
+        const cat = meta.cats.find(c => inLe(c) && (v.kind === 'in' ? /aufgenommen|darlehen/i.test(c.name) : /verliehen/i.test(c.name))) || meta.cats.find(inLe) || meta.cats.find(c => c.cls === 3);
+        acc = Math.max(...meta.accounts.map(a => a.id)) + 1; meta.accounts.push({ id: acc, cat: cat.id, ent: le, name: v.name, inactive: false, ob: v.kind === 'in' ? -(v.amount || 0) : (v.amount || 0), obDate: v.start, iban: '', bic: '' }); }
       const x = meta.loans.find(y => y.id === l.id);
       if (x) Object.assign(x, v, { acc }); else meta.loans.push({ ...l, ...v, acc });
     });
@@ -288,7 +289,7 @@ async function bookOne(r) { // vorzeitig buchen (einen Termin)
 }
 function editRecur(r) {
   const m = M(), isNew = !r;
-  r = r || { id: newId('r'), from: m.payAcc(), to: null, amount: 0, every: 1, period: 'Monat', next: today(), text: '', ref: 'Lastschrift', paused: false, loan: false };
+  r = r || { id: newId('r'), from: m.payAcc(m.scope === 'g' ? 'g' : 'p'), to: null, amount: 0, every: 1, period: 'Monat', next: today(), text: '', ref: 'Lastschrift', paused: false, loan: false };
   const d = modal(`<h2>${isNew ? 'Neuer Dauerauftrag' : h(r.text)}</h2><form id="rf">
     <div class="g2"><label>Text<input name="text" value="${h(r.text)}" required></label><label>Betrag<input name="amount" inputmode="decimal" value="${num2(r.amount)}" required></label></div>
     <div class="g2"><label>Von${pickHtml(`<select name="from" required>${accOptions(m, r.from)}</select>`)}</label><label>An${pickHtml(`<select name="to" required>${accOptions(m, r.to)}</select>`)}</label></div>
@@ -300,6 +301,7 @@ function editRecur(r) {
   bindPick(d);
   $('#rf', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target;
+    if (!m.sameEnt(+f.from.value, +f.to.value)) return toast('Von und An müssen zum selben Bereich gehören (Privat oder GmbH).', 'err');
     const v = { text: f.text.value.trim(), amount: parseNum(f.amount.value), from: +f.from.value, to: +f.to.value, next: f.next.value, every: +f.every.value || 1, period: f.period.value, ref: f.ref.value, loan: f.loan.checked, paused: f.paused.checked };
     await Vt().saveMeta(meta => { const x = meta.recur.find(y => y.id === r.id); if (x) Object.assign(x, v); else meta.recur.push({ ...r, ...v }); });
     d.close(); toast('Gespeichert');

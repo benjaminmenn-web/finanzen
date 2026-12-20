@@ -122,7 +122,7 @@ export async function einstellungen(view, [sub]) {
   view.innerHTML = `<h1>Einstellungen</h1>
   <section class="card"><h2>Sprache / Language</h2><div class="seg" data-raw><button data-lang="de" class="${lang() === 'de' ? 'on' : ''}">Deutsch</button><button data-lang="en" class="${lang() === 'en' ? 'on' : ''}">English</button></div></section>
   <section class="card"><h2>Bereiche</h2>${m.hasGmbH
-    ? `<p>Privat und <b>${h(m.meta.entities.find(e => e.id === 'g').name)}</b> werden getrennt geführt. Oben schaltest du zwischen Privat, GmbH und Gesamt um; „Gesamt“ zeigt dein Nettovermögen aus beidem.</p><p class="small muted">Welches Konto zu welchem Bereich gehört, stellst du unter Konten & Kategorien verwalten ein.</p>`
+    ? `<p>Privat und <b>${h(m.meta.entities.find(e => e.id === 'g').name)}</b> werden getrennt geführt. Oben schaltest du zwischen Privat, GmbH und Gesamt um; „Gesamt“ zeigt dein Nettovermögen aus beidem.</p><p class="small muted">Welches Konto zu welchem Bereich gehört, stellst du unter Konten & Kategorien verwalten ein. Eine Buchung darf nie Konten aus beiden Bereichen enthalten.</p><button id="gmbhAcc">GmbH-Konten ergänzen</button><p class="small muted"></p>`
     : `<p>Die Finanzen deiner GmbH getrennt von den privaten führen – mit gemeinsamem Nettovermögen in der Ansicht „Gesamt“.</p><button class="primary" id="gmbh">GmbH-Bereich einrichten</button>`}</section>
   <section class="card"><h2>Backup</h2>
     <p>Backups sind <b>verschlüsselt</b> – du kannst sie bedenkenlos in OneDrive ablegen. Zum Öffnen brauchst du deine Passphrase (bzw. den Wiederherstellungsschlüssel).</p>
@@ -149,6 +149,7 @@ export async function einstellungen(view, [sub]) {
     <div class="row wrap"><button id="ec">Buchungen als CSV (Excel)</button><button id="ej">Alles als JSON</button></div>
     <p class="small neg">Achtung: CSV/JSON-Exporte sind unverschlüsselt.</p></section>`;
   $('#gmbh')?.addEventListener('click', () => setupGmbH(view));
+  $('#gmbhAcc')?.addEventListener('click', () => gmbhAccounts());
   $('#pf')?.addEventListener('click', async () => { try { await pickFolder(); toast('Ordner gewählt'); await runBackup(); einstellungen(view, []); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'err'); } });
   $('#bn')?.addEventListener('click', async () => { await runBackup(); einstellungen(view, []); });
   $('#bi')?.addEventListener('change', async e => { await device.set('backupEveryH', +e.target.value); toast('Gespeichert'); });
@@ -229,6 +230,57 @@ function setupGmbH(view) {
   };
 }
 
+// ---------- GmbH-Konten ergänzen (Holding: Beteiligung, Verkäuferdarlehen, Eigenkapital, Kosten) ----------
+// Legt nur fehlende Konten an (Vergleich über den Namen im GmbH-Bereich); persönliche Angaben kommen aus dem Dialog, nicht aus dem Code.
+const GMBH_SET = [
+  [8, 'GmbH Eigenkapital', ['Stammkapital', 'Gewinnausschüttungen an Gesellschafter']],
+  [3, 'GmbH Darlehen', ['Verrechnungskonto Gesellschafter']],
+  [5, 'GmbH Beteiligungen', []],
+  [1, 'GmbH Einnahmen', ['Dividenden', 'Zinserträge GmbH', 'Sonstige Erträge GmbH']],
+  [4, 'GmbH Ausgaben', ['Gründungskosten (Notar, Gericht)', 'Steuerberatung & Jahresabschluss', 'Rechts- und Beratungskosten', 'Zinsaufwand Verkäuferdarlehen', 'Bankgebühren GmbH',
+    'Beiträge (IHK, Transparenzregister, Unternehmensregister)', 'Rundfunkbeitrag GmbH', 'Versicherungen GmbH', 'Büro, Porto & Software GmbH', 'Steuern GmbH (KSt/GewSt)', 'Quellensteuer Ausland', 'Sonstige Kosten GmbH']]
+];
+export function gmbhAccounts() {
+  const m = M(), have = new Set(m.meta.accounts.filter(a => m.ent(a.id) === 'g').map(a => a.name.toLowerCase()));
+  const privStake = m.meta.accounts.some(a => m.ent(a.id) === 'p' && a.elim);
+  const privVr = m.meta.accounts.some(a => m.ent(a.id) === 'p' && /^verrechnungskonto gmbh$/i.test(a.name));
+  const row = (n, k) => `<label class="check"><input type="checkbox" name="a" value="${h(k)}" ${have.has(n.toLowerCase()) ? 'disabled' : 'checked'}> ${h(n)}${have.has(n.toLowerCase()) ? ' <span class="tag">vorhanden</span>' : ''}</label>`;
+  const d = modal(`<h2>GmbH-Konten ergänzen</h2><form id="ga">
+    <p>Konten für eine Holding-GmbH, die eine Beteiligung hält und per Verkäuferdarlehen gekauft hat. Vorhandene Konten bleiben unverändert, du kannst alles später umbenennen.</p>
+    <p class="small muted">Keine Umsatzsteuerkonten: Eine GmbH, die nur Beteiligungen hält, ist in der Regel keine Unternehmerin im Sinne der Umsatzsteuer. Rechnungen werden dann mit dem Bruttobetrag gebucht. Klär das bitte mit deinem Steuerberater.</p>
+    <label>Beteiligung an (Name der Gesellschaft)<input name="bet" value="DuraGroup" placeholder="z. B. DuraGroup"></label>
+    <label>Verkäuferdarlehen – ein Darlehensgeber pro Zeile<textarea name="vd" rows="2" placeholder="z. B. Verkäufer 1&#10;Verkäufer 2"></textarea></label>
+    ${GMBH_SET.map(([cls, cat, list], gi) => list.length ? `<fieldset><legend>${h(m.meta.classes.find(c => c.id === cls)?.name || 'Eigenkapital')} · ${h(cat)}</legend>${list.map((n, i) => row(n, gi + ':' + i)).join('')}</fieldset>` : '').join('')}
+    <fieldset><legend>Privat (Gegenseite zur GmbH)</legend>${privStake ? '' : `<label class="check"><input type="checkbox" name="ps" checked> „Beteiligung ${h(m.entName('g'))}“ – deine Stammeinlage, in „Gesamt“ herausgerechnet</label>`}
+      ${privVr ? '<p class="small muted">„Verrechnungskonto GmbH“ ist vorhanden.</p>' : '<label class="check"><input type="checkbox" name="pv" checked> „Verrechnungskonto GmbH“ – für Geld, das du der GmbH leihst oder das sie dir schuldet</label>'}</fieldset>
+    <div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Anlegen</button></div></form>`, { wide: true });
+  $('#ga', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    const pick = new Set($$('input[name=a]:checked', f).map(x => x.value));
+    const bet = f.bet.value.trim(), lenders = f.vd.value.split('\n').map(x => x.trim()).filter(Boolean);
+    let added = 0;
+    await Vt().saveMeta(meta => {
+      if (!meta.classes.some(c => c.id === 8)) meta.classes.push({ id: 8, name: 'Eigenkapital' });
+      let cid = Math.max(...meta.cats.map(c => c.id)), aid = Math.max(...meta.accounts.map(a => a.id));
+      const catOf = (cls, name) => (meta.cats.find(c => c.cls === cls && c.ent === 'g' && c.name === name) || meta.cats.find(c => c.cls === cls && c.ent === 'g')
+        || (meta.cats.push({ id: ++cid, cls, name, inactive: false, ent: 'g' }), meta.cats[meta.cats.length - 1])).id;
+      const add = (cls, cat, name, extra = {}) => { if (have.has(name.toLowerCase())) return; have.add(name.toLowerCase()); meta.accounts.push({ id: ++aid, cat: catOf(cls, cat), name, inactive: false, ob: 0, ent: 'g', ...extra }); added++; };
+      GMBH_SET.forEach(([cls, cat, list], gi) => list.forEach((n, i) => { if (pick.has(gi + ':' + i)) add(cls, cat, n); }));
+      if (bet) add(5, 'GmbH Beteiligungen', 'Beteiligung ' + bet);
+      for (const l of lenders) add(3, 'GmbH Darlehen', 'Verkäuferdarlehen ' + l);
+      if (!privStake && f.ps?.checked) {
+        const pc = meta.cats.find(c => c.cls === 5 && (c.ent || 'p') === 'p') || (meta.cats.push({ id: ++cid, cls: 5, name: 'Vermögenswerte', inactive: false }), meta.cats[meta.cats.length - 1]);
+        meta.accounts.push({ id: ++aid, cat: pc.id, name: 'Beteiligung ' + (meta.entities.find(x => x.id === 'g')?.name || 'GmbH'), inactive: false, ob: 0, ent: 'p', elim: true }); added++;
+      }
+      if (!privVr && f.pv?.checked) {
+        const lc = meta.cats.find(c => c.cls === 3 && (c.ent || 'p') === 'p' && /verliehen/i.test(c.name)) || meta.cats.find(c => c.cls === 3 && (c.ent || 'p') === 'p') || (meta.cats.push({ id: ++cid, cls: 3, name: 'Verliehenes Geld', inactive: false }), meta.cats[meta.cats.length - 1]);
+        meta.accounts.push({ id: ++aid, cat: lc.id, name: 'Verrechnungskonto GmbH', inactive: false, ob: 0, ent: 'p' }); added++;
+      }
+    });
+    d.close(); toast(added ? added + ' Konten angelegt' : 'Alle Konten waren schon vorhanden');
+  };
+}
+
 // ---------- Konten & Kategorien ----------
 function kontenVerwalten(view) {
   const m = M();
@@ -258,6 +310,10 @@ function editAccount(a) {
     const v = { name: f.name.value.trim(), cat: +f.cat.value, ob: parseNum(f.ob.value) || 0, obDate: f.obDate.value || null, iban: f.iban.value.replace(/\s/g, ''), inactive: f.inactive.checked };
     if (f.ent) { v.ent = f.ent.value; v.elim = f.elim.checked; }
     if (!v.cat) return toast('Kategorie wählen', 'err');
+    if (a.id && v.ent && v.ent !== m.ent(a.id)) { // Bereich wechseln: Buchungen mit Konten des bisherigen Bereichs würden gemischt
+      const n = [...Vt().tx.values()].filter(t => [...t.f, ...t.o].some(l => l[0] === a.id) && [...t.f, ...t.o].some(l => l[0] !== a.id && m.ent(l[0]) !== v.ent)).length;
+      if (n && !(await confirmBox(`„${a.name}“ wird in ${n} Buchung${n === 1 ? '' : 'en'} zusammen mit Konten aus „${m.entName(m.ent(a.id))}“ verwendet. Nach dem Wechsel mischen diese Buchungen Privat und GmbH und müssen korrigiert oder aufgeteilt werden (Liste unter Konten). Trotzdem wechseln?`, { ok: 'Wechseln' }))) return;
+    }
     await Vt().saveMeta(meta => { const x = meta.accounts.find(y => y.id === a.id); if (x) Object.assign(x, v, { inactiveDate: v.inactive ? (x.inactiveDate || today()) : null }); else meta.accounts.push({ ...v, id: Math.max(0, ...meta.accounts.map(y => y.id)) + 1 }); });
     d.close(); toast('Gespeichert');
   };
@@ -269,7 +325,7 @@ function editCat(c) {
     <div class="row end"><button class="primary">Speichern</button></div></form>`);
   $('#cf', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target;
-    await Vt().saveMeta(meta => { if (c) meta.cats.find(x => x.id === c.id).name = f.name.value.trim(); else meta.cats.push({ id: Math.max(...meta.cats.map(x => x.id)) + 1, cls: +f.cls.value, name: f.name.value.trim(), inactive: false }); });
+    await Vt().saveMeta(meta => { if (c) meta.cats.find(x => x.id === c.id).name = f.name.value.trim(); else meta.cats.push({ id: Math.max(...meta.cats.map(x => x.id)) + 1, cls: +f.cls.value, name: f.name.value.trim(), inactive: false, ...(m.hasGmbH && m.scope === 'g' ? { ent: 'g' } : {}) }); });
     d.close(); toast('Gespeichert');
   };
 }

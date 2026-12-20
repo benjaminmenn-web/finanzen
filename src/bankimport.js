@@ -96,12 +96,13 @@ export function propose(model, accId, stmtRows) {
     if (already) { p.action = 'skip'; p.why = 'bereits importiert'; return p; }
     const hay = s.payee + ' ' + s.purpose;
     const nh = norm(hay);
-    const rule = rules.find(r => r.q && nh.includes(norm(r.q)) && (!r.sign || Math.sign(s.amt) === r.sign));
+    const same = id => model.acc(id) && model.sameEnt(id, accId) && !model.acc(id).inactive;
+    const rule = rules.find(r => r.q && nh.includes(norm(r.q)) && (!r.sign || Math.sign(s.amt) === r.sign) && same(r.acc) && (!r.split || r.split.every(([a]) => same(a))));
     if (rule) { p.contra = rule.acc; p.text = rule.text || cleanPayee(s.payee) || s.purpose.slice(0, 40); p.why = 'Regel „' + rule.q + '“'; if (rule.split) p.split = rule.split; return p; }
     const e = model.matchBankText(hay);
     if (e) {
       const t = e.last; const legs = s.amt < 0 ? t.o : t.f;
-      const other = legs.filter(l => l[0] !== accId && !model.acc(l[0])?.inactive);
+      const other = legs.filter(l => l[0] !== accId && same(l[0]));
       if (other.length === 1) { p.contra = other[0][0]; p.text = t.t; p.ref = t.r || p.ref; p.why = 'wie „' + t.t + '“'; return p; }
       if (other.length > 1) { const tot = other.reduce((a, l) => a + l[1], 0); p.split = other.map(l => [l[0], l[1] / tot]); p.contra = other[0][0]; p.text = t.t; p.why = 'Aufteilung wie „' + t.t + '“'; return p; }
     }

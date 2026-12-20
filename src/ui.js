@@ -54,7 +54,7 @@ export function accOptions(model, selected, { filter = () => true, empty = '— 
     if (!groups.has(g)) groups.set(g, { order: (cat?.cls ?? 9) * 1000 + (cat?.id ?? 0), list: [] });
     groups.get(g).list.push(a);
   }
-  const clsOrder = { 2: 0, 4: 1, 1: 2, 3: 3, 7: 4, 5: 5, 6: 6 };
+  const clsOrder = { 2: 0, 4: 1, 1: 2, 3: 3, 7: 4, 5: 5, 8: 6, 6: 7 };
   return `<option value="">${h(empty)}</option>` + [...groups].sort((a, b) => (clsOrder[Math.floor(a[1].order / 1000)] - clsOrder[Math.floor(b[1].order / 1000)]) || a[0].localeCompare(b[0], 'de'))
     .map(([g, { list }]) => `<optgroup label="${h(g)}">${list.sort((a, b) => a.name.localeCompare(b.name, 'de')).map(a => `<option value="${a.id}"${a.id === selected ? ' selected' : ''}>${h(a.name)}${a.inactive ? ' (inaktiv)' : ''}</option>`).join('')}</optgroup>`).join('');
 }

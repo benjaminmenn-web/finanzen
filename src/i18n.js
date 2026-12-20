@@ -5,7 +5,7 @@ const D = {
   // Navigation & Allgemein
   'Übersicht': 'Overview', 'Buchungen': 'Transactions', 'Konten': 'Accounts', 'Bank-Import': 'Bank import', 'Budgets': 'Budgets', 'Cashflow-Plan': 'Cash flow plan',
   'Darlehen': 'Loans', 'Projekte': 'Projects', 'Daueraufträge': 'Standing orders', 'Auswertung': 'Reports', 'Belege': 'Receipts', 'Einstellungen': 'Settings',
-  'Mehr': 'More', 'Konto suchen …': 'Search account …', 'Kein Treffer': 'No match', 'Sperren': 'Lock', '+ Buchung': '+ Transaction', 'Finanzen': 'Finances', 'Start': 'Start', 'Nur dieses Gerät': 'This device only',
+  'Mehr': 'More', 'Eigenkapital': 'Equity', 'Buchung aufteilen': 'Split transaction', 'Aufteilen': 'Split', 'GmbH-Konten ergänzen': 'Add company accounts', 'Anlegen': 'Create', 'vorhanden': 'exists', 'Konto suchen …': 'Search account …', 'Kein Treffer': 'No match', 'Sperren': 'Lock', '+ Buchung': '+ Transaction', 'Finanzen': 'Finances', 'Start': 'Start', 'Nur dieses Gerät': 'This device only',
   'Speichern': 'Save', 'Abbrechen': 'Cancel', 'Löschen': 'Delete', 'Bearbeiten': 'Edit', 'bearbeiten': 'edit', 'Hinzufügen': 'Add', 'Weiter': 'Continue', 'Schließen': 'Close',
   'Gespeichert': 'Saved', 'Gelöscht': 'Deleted', 'Übernehmen': 'Apply', 'Ändern': 'Change', 'Kopieren': 'Copy', 'Kopiert': 'Copied', 'Drucken': 'Print', 'Herunterladen': 'Download',
   'alle': 'all', 'keine': 'none', 'Alle': 'All', 'nur': 'only', 'von': 'of', 'bis': 'to', 'am': 'on', 'Summe': 'Total', 'Name': 'Name', 'Text': 'Text', 'Datum': 'Date', 'Betrag': 'Amount',

@@ -23,6 +23,12 @@ export class Model {
   ent(id) { const a = this.acc(id); return a?.ent || this.catMap().get(a?.cat)?.ent || 'p'; }
   inScope(id) { const s = this.scope; return s === 'all' || this.ent(id) === s; }
   counts(id) { return this.inScope(id) && !(this.scope === 'all' && this.hasGmbH && this.acc(id)?.elim); }
+  // Strikte Trennung: eine Buchung darf nur Konten EINES Bereichs enthalten
+  txEnts(t) { return new Set([...t.f, ...t.o].filter(l => l[0]).map(l => this.ent(l[0]))); }
+  isMixed(t) { return this.hasGmbH && this.txEnts(t).size > 1; }
+  mixedTx() { return this.memo('mixed', () => this.hasGmbH ? [...this.v.tx.values()].filter(t => this.isMixed(t)).sort((a, b) => b.d.localeCompare(a.d)) : []); }
+  sameEnt(a, b) { return !this.hasGmbH || this.ent(a) === this.ent(b); }
+  entName(e) { return e === 'g' ? (this.meta.entities || []).find(x => x.id === 'g')?.name || 'GmbH' : 'Privat'; }
   txInScope(t) { return this.scope === 'all' || t.f.some(l => this.inScope(l[0])) || t.o.some(l => this.inScope(l[0])); }
 
   // ---------- Stammdaten ----------
@@ -39,13 +45,16 @@ export class Model {
     return this.meta.accounts.filter(a => this.catMap().get(a.cat)?.cls === cls && (includeInactive || !a.inactive) && this.inScope(a.id))
       .sort((a, b) => a.name.localeCompare(b.name, 'de'));
   }
-  // Zahlkonto für neue Buchungen: Einstellung, sonst (oder wenn inaktiv) das im letzten Jahr meistgenutzte aktive Geldkonto
-  payAcc() {
-    return this.memo('payAcc', () => {
-      const d = this.acc(this.meta.settings.defaultPay); if (d && !d.inactive) return d.id;
+  // Zahlkonto für neue Buchungen (je Bereich): Einstellung, sonst (oder wenn inaktiv / anderer Bereich)
+  // das im letzten Jahr meistgenutzte aktive Geldkonto des Bereichs
+  payAcc(ent = 'p') {
+    if (!this.hasGmbH) ent = null;
+    return this.memo('payAcc' + ent, () => {
+      const ok = id => { const a = this.acc(id); return a && !a.inactive && this.isMoney(id) && (!ent || this.ent(id) === ent); };
+      if (ok(this.meta.settings.defaultPay)) return this.meta.settings.defaultPay;
       const from = addMonths(today(), -12), cnt = new Map();
-      for (const t of this.v.tx.values()) if (t.d >= from) for (const [a] of t.f) if (this.isMoney(a) && !this.acc(a)?.inactive) cnt.set(a, (cnt.get(a) || 0) + 1);
-      return [...cnt].sort((a, b) => b[1] - a[1])[0]?.[0] || this.accountsOf(2)[0]?.id || null;
+      for (const t of this.v.tx.values()) if (t.d >= from) for (const [a] of t.f) if (ok(a)) cnt.set(a, (cnt.get(a) || 0) + 1);
+      return [...cnt].sort((a, b) => b[1] - a[1])[0]?.[0] || this.meta.accounts.find(a => ok(a.id))?.id || null;
     });
   }
   activeAccounts() { return this.meta.accounts.filter(a => !a.inactive).sort((a, b) => a.name.localeCompare(b.name, 'de')); }
