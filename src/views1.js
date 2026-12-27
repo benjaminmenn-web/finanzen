@@ -122,7 +122,8 @@ export function txTable(rows, ownAcc) {
     return `<tr data-id="${h(t.id)}"><td>${dDE(t.d)}</td><td>${h(t.t)}${t.docs?.length ? ' <span class="tag">Beleg</span>' : ''}<div class="small muted">${h(t.r)}</div></td><td>${legs(t.f)}</td><td>${legs(t.o)}</td><td class="num ${color}">${shown > 0 ? '+' : ''}${eur(shown < 0 ? -txAmount(t) : txAmount(t))}${(t.f.length > 1 || t.o.length > 1) ? `<div class="small muted">geteilt: ${(t.o.length > 1 ? t.o : t.f).map(x => h(m.accName(x[0])) + ' ' + num2(x[1])).join(' · ')}</div>` : ''}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
-export function bindTxRows(el) { el.addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr && !e.target.closest('input,a,button')) editTx(Vt().tx.get(tr.dataset.id)); }); }
+// nur einmal je Liste binden (sonst öffnen sich bei jedem Neuzeichnen mehr Fenster übereinander)
+export function bindTxRows(el) { if (!el || el._txRows) return; el._txRows = true; el.addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr && !e.target.closest('input,a,button')) editTx(Vt().tx.get(tr.dataset.id)); }); }
 
 // Mögliche Doppelte auf einem Konto: Bankimport-Buchung + eigene Buchung(en) mit gleichem Betrag/gleicher Summe (±5 Tage),
 // oder zwei gleiche Buchungen (Datum, Betrag, Text)
@@ -147,6 +148,8 @@ export function findDuplicates(m, id) {
 
 // ---------- Erfassen / Bearbeiten ----------
 export function editTx(tx, preset = {}) {
+  // Dieselbe Buchung nie zweimal übereinander öffnen
+  if (tx && [...document.querySelectorAll('dialog[open]')].some(x => x.dataset.tx === tx.id)) return;
   const m = M(), isNew = !tx;
   const settings = m.meta.settings;
   // Bereich der Buchung (Privat / GmbH): Konten verschiedener Bereiche dürfen nie gemischt werden
@@ -177,6 +180,7 @@ export function editTx(tx, preset = {}) {
     <div class="row between">${isNew ? '<span></span>' : '<button type="button" class="danger" id="del">Löschen</button>'}
       <div class="row"><button type="button" data-close>Abbrechen</button>${isNew ? '<button type="submit" name="again" value="1">Speichern + neu</button>' : ''}<button type="submit" class="primary">Speichern</button></div></div>
   </form>`, { wide: true });
+  if (tx) d.dataset.tx = tx.id;
   const f = $('#tf', d);
   const legHtml = (side, legs) => legs.map((l, i) => `<div class="leg">${pickHtml(`<select data-s="${side}" data-i="${i}" required>${accOptions(m, l[0] || null, { filter: a => inEnt(a.id) || a.id === l[0] })}</select>`)}${legs.length > 1 ? `<input data-a="${side}" data-i="${i}" inputmode="decimal" value="${l[1] ? num2(l[1]) : ''}" placeholder="Betrag"><button type="button" class="link" data-rm="${side}" data-i="${i}">×</button>` : ''}</div>`).join('');
   const showMix = () => { // Hinweis, wenn eine (alte) Buchung Privat und GmbH mischt
@@ -237,7 +241,7 @@ export function editTx(tx, preset = {}) {
   d.addEventListener('change', e => { const s = e.target.dataset.s; if (s) { t[s][+e.target.dataset.i][0] = +e.target.value || ''; cc(); showMix(); } });
   d.addEventListener('input', e => { const s = e.target.dataset.a; if (s) { t[s][+e.target.dataset.i][1] = parseNum(e.target.value) || 0; if (+e.target.dataset.i > 0) fill(); else check(); } });
   d.addEventListener('click', async e => {
-    const b = e.target;
+    const b = e.target.closest('button,a,[data-ent],[data-add],[data-rm],[data-rmdoc],[data-rmp],[data-open],[data-ai]') || e.target; // auch Klick auf Text/Symbol im Button
     if (b.dataset.ent && b.dataset.ent !== ent) { // Bereich wechseln: Konten des anderen Bereichs leeren
       ent = b.dataset.ent; $$('#entSeg button', d).forEach(x => x.classList.toggle('on', x.dataset.ent === ent));
       const a = amount() || 0;
