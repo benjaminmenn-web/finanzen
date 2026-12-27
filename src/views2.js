@@ -73,8 +73,9 @@ function drawImport() {
   const ia = m.acc(imp.acc);
   // Filter oben: nur die Zeilen zeigen, um die du dich kümmern musst
   const view = imp.view || 'all';
-  const vis = r => view === 'all' || (view === 'open' ? r.action === 'new' && !r.contra : r.action === view);
-  const chips = [['all', 'Alle', rows.length], ['new', 'Neu buchen', n('new')], ['open', 'Ohne Konto', open], ['match', 'Schon gebucht', n('match')], ['skip', 'Übersprungen', n('skip')]]
+  const vis = r => view === 'all' || (view === 'open' ? r.action === 'new' && !r.contra : view === 'todo' ? r.action === 'new' && !r.done : r.action === view);
+  const todo = rows.filter(r => r.action === 'new' && !r.done).length;
+  const chips = [['all', 'Alle', rows.length], ['new', 'Neu buchen', n('new')], ['todo', 'Noch nicht bearbeitet', todo], ['open', 'Ohne Konto', open], ['match', 'Schon gebucht', n('match')], ['skip', 'Übersprungen', n('skip')]]
     .map(([k, l, c]) => `<button type="button" data-view="${k}" class="${view === k ? 'on' : ''}">${l} (${c})</button>`).join('');
   const head = `<div class="note"><b>Import auf: ${h(ia?.name || '?')}${m.hasGmbH ? ' · ' + h(m.entName(m.ent(imp.acc))) : ''}</b>
     ${imp.iban && !imp.ibanHit ? ` <span>Die IBAN aus der Datei (${h(imp.iban)}) ist keinem Konto zugeordnet – bitte oben prüfen, ob das richtige Bankkonto gewählt ist.</span> <button type="button" id="saveIban">IBAN bei diesem Konto speichern</button>` : ''}</div>`;
@@ -82,9 +83,9 @@ function drawImport() {
     <div class="row"><button id="drop">Import verwerfen</button><button id="rm" title="Nach dem Erfassen von Belegen erneut nach passenden Buchungen suchen">Abgleich aktualisieren</button>${m.meta.settings.aiKey && open ? '<button id="ai">Offene per KI kontieren</button>' : ''}<button class="primary" id="go">Übernehmen</button></div></div>
   <div class="seg impf">${chips}</div>
   <table class="tx stack imp"><thead><tr><th>Datum</th><th>Umsatz</th><th class="num">Betrag</th><th>Aktion</th><th>Konto / Text</th></tr></thead><tbody>${rows.filter(vis).map(r => `
-    <tr class="${r.action}"><td>${dDE(r.d)}</td><td>${h(r.payee)}<div class="small muted">${h(r.purpose.slice(0, 120))}</div></td><td class="num ${cls(r.amt)}">${eur(r.amt)}</td>
+    <tr class="${r.action}${r.action === 'new' && r.done ? ' done' : ''}"><td>${dDE(r.d)}</td><td>${h(r.payee)}<div class="small muted">${h(r.purpose.slice(0, 120))}</div></td><td class="num ${cls(r.amt)}">${eur(r.amt)}</td>
     <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken (${dDE(r.match.d)})</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
-      ${r.why ? `<div class="small muted">${h(r.why)}</div>` : ''}</td>
+      ${r.why ? `<div class="small muted">${h(r.why)}</div>` : ''}${r.action === 'new' ? `<label class="small donechk"><input type="checkbox" data-done="${r.i}"${r.done ? ' checked' : ''}> bearbeitet</label>` : ''}</td>
     <td>${r.action === 'match' ? (r.matches || [r.match]).map(t => `<span class="small">${dDE(t.d)} · ${h(t.t)}${r.matches ? ' · ' + eur(t.f.concat(t.o).filter(l => l[0] === imp.acc).reduce((s, l) => s + l[1], 0)) : ''}</span>`).join('<br>') : r.action === 'skip' ? '' : `
       ${pickHtml(`<select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc && m.sameEnt(a.id, imp.acc) })}</select>`)}${r.split ? '<span class="tag">aufgeteilt</span>' : ''}
       <input data-txt="${r.i}" value="${h(r.text)}" placeholder="Buchungstext">
@@ -102,6 +103,7 @@ function drawImport() {
       if (loan) { const sp = splitLoan(m, loan, Math.abs(r.amt), r.d); if (sp.length > 1) { r.split = sp.map(([a, x]) => [a, x / Math.abs(r.amt)]); drawImport(); } } }
     if (d.txt) rows[+d.txt].text = t.value;
     if (d.rule) rows[+d.rule].rule = t.checked;
+    if (d.done) { rows[+d.done].done = t.checked; saveDraft(); drawImport(); return; }
     if (d.act || d.con || d.txt || d.rule) saveDraft();
   };
   $('#rm').onclick = () => { const n = rematch(m, imp.acc, rows, imp.known); saveDraft(); drawImport(); toast(n ? n + ' Umsätze jetzt zugeordnet' : 'Keine weiteren Treffer'); };
