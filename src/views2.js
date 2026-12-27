@@ -71,11 +71,17 @@ function drawImport() {
   const n = k => rows.filter(r => r.action === k).length;
   const open = rows.filter(r => r.action === 'new' && !r.contra).length;
   const ia = m.acc(imp.acc);
+  // Filter oben: nur die Zeilen zeigen, um die du dich kümmern musst
+  const view = imp.view || 'all';
+  const vis = r => view === 'all' || (view === 'open' ? r.action === 'new' && !r.contra : r.action === view);
+  const chips = [['all', 'Alle', rows.length], ['new', 'Neu buchen', n('new')], ['open', 'Ohne Konto', open], ['match', 'Schon gebucht', n('match')], ['skip', 'Übersprungen', n('skip')]]
+    .map(([k, l, c]) => `<button type="button" data-view="${k}" class="${view === k ? 'on' : ''}">${l} (${c})</button>`).join('');
   const head = `<div class="note"><b>Import auf: ${h(ia?.name || '?')}${m.hasGmbH ? ' · ' + h(m.entName(m.ent(imp.acc))) : ''}</b>
     ${imp.iban && !imp.ibanHit ? ` <span>Die IBAN aus der Datei (${h(imp.iban)}) ist keinem Konto zugeordnet – bitte oben prüfen, ob das richtige Bankkonto gewählt ist.</span> <button type="button" id="saveIban">IBAN bei diesem Konto speichern</button>` : ''}</div>`;
   el.innerHTML = `${head}<section class="card"><div class="row between wrap"><p><b>${rows.length}</b> Umsätze · ${n('match')} schon gebucht · ${n('new')} neu${open ? ` (<span class="neg">${open} ohne Konto</span>)` : ''} · ${n('skip')} übersprungen${open ? '<br><span class="small muted">Umsätze ohne Konto bleiben offen und können später gebucht werden.</span>' : ''}</p>
     <div class="row"><button id="drop">Import verwerfen</button><button id="rm" title="Nach dem Erfassen von Belegen erneut nach passenden Buchungen suchen">Abgleich aktualisieren</button>${m.meta.settings.aiKey && open ? '<button id="ai">Offene per KI kontieren</button>' : ''}<button class="primary" id="go">Übernehmen</button></div></div>
-  <table class="tx stack imp"><thead><tr><th>Datum</th><th>Umsatz</th><th class="num">Betrag</th><th>Aktion</th><th>Konto / Text</th></tr></thead><tbody>${rows.map(r => `
+  <div class="seg impf">${chips}</div>
+  <table class="tx stack imp"><thead><tr><th>Datum</th><th>Umsatz</th><th class="num">Betrag</th><th>Aktion</th><th>Konto / Text</th></tr></thead><tbody>${rows.filter(vis).map(r => `
     <tr class="${r.action}"><td>${dDE(r.d)}</td><td>${h(r.payee)}<div class="small muted">${h(r.purpose.slice(0, 120))}</div></td><td class="num ${cls(r.amt)}">${eur(r.amt)}</td>
     <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken (${dDE(r.match.d)})</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
       ${r.why ? `<div class="small muted">${h(r.why)}</div>` : ''}</td>
@@ -99,7 +105,9 @@ function drawImport() {
     if (d.act || d.con || d.txt || d.rule) saveDraft();
   };
   $('#rm').onclick = () => { const n = rematch(m, imp.acc, rows, imp.known); saveDraft(); drawImport(); toast(n ? n + ' Umsätze jetzt zugeordnet' : 'Keine weiteren Treffer'); };
-  el.onclick = e => { // Buchung zu diesem Umsatz selbst erfassen (Datum = Rechnungsdatum, Beleg anhängen); danach wird automatisch abgeglichen
+  el.onclick = e => {
+    const vb = e.target.closest?.('[data-view]'); if (vb) { imp.view = vb.dataset.view; saveDraft(); drawImport(); return; }
+    // Buchung zu diesem Umsatz selbst erfassen (Datum = Rechnungsdatum, Beleg anhängen); danach wird automatisch abgeglichen
     const k = e.target.dataset?.book; if (k == null) return;
     const r = rows[+k], a = Math.abs(r.amt), own = [[imp.acc, a, '']], other = [[r.contra || '', a, '']];
     editTx(null, { d: r.d, t: r.text || cleanPayee(r.payee) || r.purpose.slice(0, 40), r: r.ref, f: r.amt < 0 ? own : other, o: r.amt < 0 ? other : own, n: [r.payee, r.purpose].filter(Boolean).join(' · ').slice(0, 300) });
