@@ -155,6 +155,9 @@ export function propose(model, accId, stmtRows) {
 // Entscheidungen bei abgehakten/übersprungenen Zeilen bleiben. Buchungen, die es beim Import noch nicht gab (known),
 // werden bei gleichem Betrag bis 60 Tage Abstand direkt abgehakt – sie wurden ja gerade für diesen Umsatz erfasst.
 export function rematch(model, accId, rows, known = []) {
+  // „bereits importiert“, aber die Buchung wurde inzwischen gelöscht → Zeile wieder offen
+  const keys = new Set(model.ledgerRaw(accId).flatMap(l => bankKeys(l.tx)));
+  for (const r of rows) if (r.action === 'skip' && r.why === 'bereits importiert' && !keys.has(r.key)) { r.action = 'new'; r.why = ''; }
   const fresh = propose(model, accId, rows.map(r => ({ d: r.d, payee: r.payee, purpose: r.purpose, type: r.type, amt: r.amt })));
   const taken = new Set(rows.filter(r => r.action === 'match' && r.match).flatMap(r => (r.matches || [r.match]).map(t => t.id))), kn = new Set(known);
   let n = 0;
