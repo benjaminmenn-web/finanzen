@@ -102,6 +102,20 @@ export function propose(model, accId, stmtRows) {
     used.add(l.tx.id);
     for (const p of [x, y]) { p.match = l.tx; p.action = 'match'; p.why = 'schon gebucht (zusammen ' + String(Math.abs(sum)).replace('.', ',') + ' €)'; }
   }
+  // Eine Bankzeile, die du als zwei Buchungen erfasst hast (z. B. Einkauf mit Bargeldauszahlung: Food + Cash)
+  for (const p of out) {
+    if (p.action !== 'new') continue;
+    const c = ledger.filter(l => open(l) && Math.sign(l.amt) === Math.sign(p.amt) && Math.abs(l.amt) < Math.abs(p.amt) && dist(l, p) <= 5);
+    let best = null;
+    for (let a = 0; a < c.length; a++) for (let b = a + 1; b < c.length; b++) {
+      if (Math.abs(r2(c[a].amt + c[b].amt) - p.amt) >= 0.005) continue;
+      const sc = dist(c[a], p) + dist(c[b], p) + days(c[a].tx.d, c[b].tx.d) / 2; if (!best || sc < best.sc) best = { sc, l: [c[a], c[b]] }; // am selben Tag erfasste Paare bevorzugen
+    }
+    if (!best) continue;
+    for (const l of best.l) used.add(l.tx.id);
+    p.action = 'match'; p.match = best.l[0].tx; p.matches = best.l.map(l => l.tx);
+    p.why = 'schon gebucht in 2 Buchungen (' + best.l.map(l => String(Math.abs(l.amt).toFixed(2)).replace('.', ',')).join(' + ') + ')';
+  }
   // Kein Treffer in ±5 Tagen: gleicher Betrag bis 60 Tage entfernt, noch nicht abgeglichen → als „abhaken“ anbieten (nicht automatisch)
   for (const p of out) {
     if (p.action !== 'new') continue;
@@ -142,12 +156,12 @@ export function propose(model, accId, stmtRows) {
 // werden bei gleichem Betrag bis 60 Tage Abstand direkt abgehakt – sie wurden ja gerade für diesen Umsatz erfasst.
 export function rematch(model, accId, rows, known = []) {
   const fresh = propose(model, accId, rows.map(r => ({ d: r.d, payee: r.payee, purpose: r.purpose, type: r.type, amt: r.amt })));
-  const taken = new Set(rows.filter(r => r.action === 'match' && r.match).map(r => r.match.id)), kn = new Set(known);
+  const taken = new Set(rows.filter(r => r.action === 'match' && r.match).flatMap(r => (r.matches || [r.match]).map(t => t.id))), kn = new Set(known);
   let n = 0;
   rows.forEach((r, i) => {
     if (r.action !== 'new') return;
-    const f = fresh[i]; if (!f.match || taken.has(f.match.id)) return;
-    if (f.action === 'match' || !kn.has(f.match.id)) { r.action = 'match'; r.match = f.match; r.why = f.action === 'match' ? f.why : 'neu erfasst am ' + f.match.d.split('-').reverse().join('.'); taken.add(f.match.id); n++; }
+    const f = fresh[i]; if (!f.match || (f.matches || [f.match]).some(t => taken.has(t.id))) return;
+    if (f.action === 'match' || !kn.has(f.match.id)) { r.action = 'match'; r.match = f.match; r.matches = f.matches; r.why = f.action === 'match' ? f.why : 'neu erfasst am ' + f.match.d.split('-').reverse().join('.'); (f.matches || [f.match]).forEach(t => taken.add(t.id)); n++; }
     else if (!r.match) { r.match = f.match; r.why = f.why; }
   });
   return n;

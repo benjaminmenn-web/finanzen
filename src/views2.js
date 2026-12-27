@@ -20,7 +20,7 @@ const DRAFT = 'impDraft';
 async function saveDraft() {
   try {
     if (!imp) { localStorage.removeItem(DRAFT); return; }
-    const data = { ...imp, rows: imp.rows.map(r => ({ ...r, match: r.match?.id || null })) };
+    const data = { ...imp, rows: imp.rows.map(r => ({ ...r, match: r.match?.id || null, matches: r.matches?.map(t => t.id) })) };
     localStorage.setItem(DRAFT, await encryptJSON(Vt().dek, data, DRAFT));
   } catch (e) { console.warn('Import-Entwurf nicht gespeichert', e); }
 }
@@ -31,6 +31,7 @@ async function loadDraft() {
     const keys = new Set([...Vt().tx.values()].flatMap(t => bankKeys(t)));
     for (const r of d.rows) {
       r.match = r.match ? Vt().tx.get(r.match) || null : null;
+      if (r.matches) { r.matches = r.matches.map(id => Vt().tx.get(id)).filter(Boolean); if (r.matches.length < 2) r.matches = undefined; }
       if (r.action === 'match' && !r.match) r.action = 'new';
       if (r.action === 'new' && keys.has(r.key)) { r.action = 'skip'; r.why = 'bereits importiert'; }
     }
@@ -78,7 +79,7 @@ function drawImport() {
     <tr class="${r.action}"><td>${dDE(r.d)}</td><td>${h(r.payee)}<div class="small muted">${h(r.purpose.slice(0, 120))}</div></td><td class="num ${cls(r.amt)}">${eur(r.amt)}</td>
     <td><select data-act="${r.i}"><option value="new"${r.action === 'new' ? ' selected' : ''}>neu buchen</option>${r.match ? `<option value="match"${r.action === 'match' ? ' selected' : ''}>abhaken (${dDE(r.match.d)})</option>` : ''}<option value="skip"${r.action === 'skip' ? ' selected' : ''}>überspringen</option></select>
       ${r.why ? `<div class="small muted">${h(r.why)}</div>` : ''}</td>
-    <td>${r.action === 'match' ? `<span class="small">${dDE(r.match.d)} · ${h(r.match.t)}</span>` : r.action === 'skip' ? '' : `
+    <td>${r.action === 'match' ? (r.matches || [r.match]).map(t => `<span class="small">${dDE(t.d)} · ${h(t.t)}${r.matches ? ' · ' + eur(t.f.concat(t.o).filter(l => l[0] === imp.acc).reduce((s, l) => s + l[1], 0)) : ''}</span>`).join('<br>') : r.action === 'skip' ? '' : `
       ${pickHtml(`<select data-con="${r.i}">${accOptions(m, r.contra, { filter: a => a.id !== imp.acc && m.sameEnt(a.id, imp.acc) })}</select>`)}${r.split ? '<span class="tag">aufgeteilt</span>' : ''}
       <input data-txt="${r.i}" value="${h(r.text)}" placeholder="Buchungstext">
       <label class="check small"><input type="checkbox" data-rule="${r.i}" ${r.rule ? 'checked' : ''}> als Regel merken</label>
@@ -122,7 +123,7 @@ function drawImport() {
     if (!neu.length && !rows.some(r => r.action === 'match')) return toast('Noch nichts zu übernehmen: gib Umsätzen ein Konto oder hake gebuchte ab.', 'err');
     const ups = [];
     const byTx = new Map(); // mehrere Bankzeilen können dieselbe Buchung abhaken
-    for (const r of rows.filter(r => r.action === 'match')) { const t = byTx.get(r.match.id) || structuredClone(r.match); for (const l of [...t.f, ...t.o]) if (l[0] === imp.acc) l[2] = 'R'; const k = [...new Set([...bankKeys(t), r.key])]; t.bank = k.length === 1 ? k[0] : k; byTx.set(t.id, t); }
+    for (const r of rows.filter(r => r.action === 'match')) for (const mt of r.matches || [r.match]) { const t = byTx.get(mt.id) || structuredClone(mt); for (const l of [...t.f, ...t.o]) if (l[0] === imp.acc) l[2] = 'R'; const k = [...new Set([...bankKeys(t), r.key])]; t.bank = k.length === 1 ? k[0] : k; byTx.set(t.id, t); }
     ups.push(...byTx.values());
     for (const r of neu) ups.push(toTx(m, imp.acc, r));
     await Vt().saveTx(ups);

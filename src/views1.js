@@ -7,6 +7,7 @@ import { loanInfo, splitPayment } from './loans.js';
 import { readReceipt } from './ai.js';
 import { backupToFolder } from './backup.js';
 import { analyzeFile, splitFromItems, itemKey } from './receipts.js';
+import { bankKeys } from './bankimport.js';
 
 const M = () => app.model, Vt = () => app.vault;
 export const REFS = ['Karte', 'Lastschrift', 'Abbuchung', 'Umbuchung', 'Bar', 'Eingang', 'Einzahlung', 'Haushaltsgeld'];
@@ -89,7 +90,7 @@ export function buchungen(view) {
       if (!m.txInScope(t)) continue;
       if (flt.from && t.d < flt.from) continue; if (flt.to && t.d > flt.to) continue;
       if (acc && !t.f.some(l => l[0] === acc) && !t.o.some(l => l[0] === acc)) continue;
-      if (q && !(t.t.toLowerCase().includes(q) || (t.n || '').toLowerCase().includes(q) || (!isNaN(qn) && qn && Math.abs(txAmount(t) - Math.abs(qn)) < 0.005) || [...t.f, ...t.o].some(l => m.accName(l[0]).toLowerCase().includes(q)))) continue;
+      if (q && !(t.t.toLowerCase().includes(q) || (t.n || '').toLowerCase().includes(q) || (!isNaN(qn) && qn && (Math.abs(txAmount(t) - Math.abs(qn)) < 0.005 || [...t.f, ...t.o].some(l => Math.abs(l[1] - Math.abs(qn)) < 0.005))) || [...t.f, ...t.o].some(l => m.accName(l[0]).toLowerCase().includes(q)))) continue;
       n++; if (rows.length < flt.limit) rows.push(t);
     }
     $('#tl').innerHTML = `<p class="small muted">${n} Buchungen</p>${txTable(rows, acc)}${n > rows.length ? `<button id="more">Weitere anzeigen</button>` : ''}`;
@@ -118,10 +119,31 @@ export function txTable(rows, ownAcc) {
     const inF = ownAcc && t.f.some(l => l[0] === ownAcc), inO = ownAcc && t.o.some(l => l[0] === ownAcc);
     const shown = ownAcc && m.isMoney(ownAcc) && inF !== inO ? (inF ? -1 : 1) : sign;
     const color = sign < 0 ? 'neg' : sign > 0 ? 'pos' : '';
-    return `<tr data-id="${h(t.id)}"><td>${dDE(t.d)}</td><td>${h(t.t)}${t.docs?.length ? ' <span class="tag">Beleg</span>' : ''}<div class="small muted">${h(t.r)}</div></td><td>${legs(t.f)}</td><td>${legs(t.o)}</td><td class="num ${color}">${shown > 0 ? '+' : ''}${eur(shown < 0 ? -txAmount(t) : txAmount(t))}</td></tr>`;
+    return `<tr data-id="${h(t.id)}"><td>${dDE(t.d)}</td><td>${h(t.t)}${t.docs?.length ? ' <span class="tag">Beleg</span>' : ''}<div class="small muted">${h(t.r)}</div></td><td>${legs(t.f)}</td><td>${legs(t.o)}</td><td class="num ${color}">${shown > 0 ? '+' : ''}${eur(shown < 0 ? -txAmount(t) : txAmount(t))}${(t.f.length > 1 || t.o.length > 1) ? `<div class="small muted">geteilt: ${(t.o.length > 1 ? t.o : t.f).map(x => h(m.accName(x[0])) + ' ' + num2(x[1])).join(' · ')}</div>` : ''}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
 export function bindTxRows(el) { el.addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr && !e.target.closest('input,a,button')) editTx(Vt().tx.get(tr.dataset.id)); }); }
+
+// Mögliche Doppelte auf einem Konto: Bankimport-Buchung + eigene Buchung(en) mit gleichem Betrag/gleicher Summe (±5 Tage),
+// oder zwei gleiche Buchungen (Datum, Betrag, Text)
+export function findDuplicates(m, id) {
+  const from = addMonths(today(), -12), led = m.ledgerRaw(id).filter(l => l.tx.d >= from);
+  const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5, out = [], seen = new Set();
+  const imported = led.filter(l => bankKeys(l.tx).length), own = led.filter(l => !bankKeys(l.tx).length);
+  for (const I of imported) {
+    const near = own.filter(e => !seen.has(e.tx.id) && days(e.tx.d, I.tx.d) <= 5 && Math.sign(e.amt) === Math.sign(I.amt));
+    const one = near.find(e => Math.abs(e.amt - I.amt) < 0.005);
+    let grp = one ? [one] : null;
+    if (!grp) for (let a = 0; a < near.length && !grp; a++) for (let b = a + 1; b < near.length; b++) if (Math.abs(r2(near[a].amt + near[b].amt) - I.amt) < 0.005) { grp = [near[a], near[b]]; break; }
+    if (!grp) continue;
+    grp.forEach(e => seen.add(e.tx.id));
+    out.push({ why: `Bankimport ${dDE(I.tx.d)} · ${eur(I.amt)} – ${grp.length === 1 ? 'gleiche Buchung schon vorhanden' : 'schon als 2 Buchungen erfasst'}`, tx: [I.tx, ...grp.map(e => e.tx)] });
+  }
+  const byKey = new Map();
+  for (const l of led) { if (seen.has(l.tx.id)) continue; const k = l.tx.d + '|' + l.amt + '|' + (l.tx.t || '').trim().toLowerCase(); (byKey.get(k) || byKey.set(k, []).get(k)).push(l.tx); }
+  for (const [k, txs] of byKey) if (txs.length > 1) out.push({ why: `${dDE(txs[0].d)} · ${eur(+k.split('|')[1])} – ${txs.length}× gleiche Buchung`, tx: txs });
+  return out.sort((a, b) => b.tx[0].d.localeCompare(a.tx[0].d));
+}
 
 // ---------- Erfassen / Bearbeiten ----------
 export function editTx(tx, preset = {}) {
@@ -379,7 +401,8 @@ export function konto(view, [idS]) {
   <div class="row between wrap"><div><h1>${h(a.name)}</h1><p class="muted">${h(m.catMap().get(a.cat)?.name)}${a.iban ? ' · ' + h(a.iban) : ''}${a.inactive ? ' · inaktiv' : ''}</p></div>
     <div class="right"><p class="label">${isAsset ? 'Wert' : 'Saldo'}</p><p class="big ${cls(bal)}">${eur(isAsset ? m.assetValue(id) : bal)}</p>${m.isOwnStake(id) ? '<p class="small muted">automatisch = Nettovermögen der GmbH</p>' : ''}</div></div>
   <div class="row wrap">${money ? `<button id="rec" class="${rs ? 'on' : ''}">${rs ? 'Abgleich läuft' : 'Abgleichen'}</button><a class="btn" href="#import/${id}">Kontoauszug importieren</a>` : ''}
-    ${isAsset ? '<button id="val">Wert erfassen</button>' : ''}<button id="nb">+ Buchung</button></div>
+    ${isAsset ? '<button id="val">Wert erfassen</button>' : ''}${money ? '<button id="dup">Doppelte prüfen</button>' : ''}<button id="nb">+ Buchung</button></div>
+  <div id="dupBox"></div>
   ${lastRec ? `<p class="small muted">Zuletzt abgeglichen: ${dDE(lastRec.d)} mit ${eur(lastRec.balance)}</p>` : ''}
   <div id="recBox"></div>
   <div class="row wrap small"><label class="check"><input type="checkbox" id="noDoc"> nur Buchungen ohne Beleg</label><label class="check"><input type="checkbox" id="onlyOpen"> nur nicht abgeglichene</label><span class="muted" id="ledInfo"></span></div>
@@ -422,6 +445,13 @@ export function konto(view, [idS]) {
   bindTxRows($('#led'));
   $('#rec')?.addEventListener('click', () => { if (!recState.get(id)) recState.set(id, { ticked: new Set(), stmt: '', date: today() }); konto(view, [idS]); });
   $('#nb').onclick = () => editTx(null, money ? { f: [[id, 0, '']] } : { o: [[id, 0, '']] });
+  $('#dup')?.addEventListener('click', () => {
+    const groups = findDuplicates(m, id), box = $('#dupBox');
+    box.innerHTML = `<section class="card"><div class="row between"><h2>Mögliche Doppelte (letzte 12 Monate)</h2><button id="dupx">Schließen</button></div>
+      ${groups.length ? `<p class="small muted">Je Gruppe: Die Buchung aus dem Bankimport und eigene Buchungen mit gleichem Betrag bzw. gleicher Summe in ±5 Tagen, oder zwei gleiche Buchungen am selben Tag. Antippen öffnet die Buchung, dort kannst du die überzählige löschen.</p>
+        ${groups.map(g => `<p class="small"><b>${h(g.why)}</b></p><div class="dupg">${txTable(g.tx, id)}</div>`).join('')}` : '<p>Keine möglichen Doppelten gefunden.</p>'}</section>`;
+    $$('.dupg', box).forEach(bindTxRows); $('#dupx').onclick = () => { box.innerHTML = ''; };
+  });
   $('#val')?.addEventListener('click', () => {
     const asset = m.meta.assets.find(x => x.acc === id);
     const d = modal(`<h2>Wert erfassen: ${h(a.name)}</h2><form id="vf"><div class="g2"><label>Datum<input type="date" name="d" value="${today()}"></label><label>Wert<input name="v" inputmode="decimal" required></label></div>
