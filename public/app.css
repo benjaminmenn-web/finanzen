@@ -169,3 +169,24 @@ table.plan td.b{font-weight:650}
 .hh-links{display:flex;flex-wrap:wrap;gap:2px 16px;margin:6px 0 0}.hh-links button.link{padding:6px 0;min-height:32px;font-size:15px;text-align:left}
 .gate button.bio{display:inline-flex;align-items:center;gap:10px;min-height:52px;padding:0 22px;font-size:17px}
 .ok-line{font-weight:600}
+
+/* Besuch / Entertaining */
+.tile.guests{background:light-dark(#fde8ef,#2c1820);border-color:light-dark(#f4bfd0,#5a2f3f)}.tile.guests svg{color:light-dark(#c2185b,#f48fb1)}
+.gv-cards{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));margin-bottom:14px}
+.gv-card{display:grid;gap:4px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;color:var(--ink);--st:var(--acc)}
+.gv-card:hover{text-decoration:none;border-color:var(--acc)}.gv-card b{font-size:19px}.gv-card small{color:var(--muted);font-size:13px;line-height:1.4}
+.gv-card.now{border-color:var(--pos);border-width:2px}.gv-card.past{opacity:.7}.gv-when{font-size:12px;font-weight:650;color:var(--acc);text-transform:uppercase;letter-spacing:.04em}
+.gv-card .gv-due{color:var(--ink)}.gv .hh-bar span{background:var(--acc)}
+.gv-pct{text-align:center;display:grid}.gv-pct b{font-size:34px;line-height:1}.gv-pct small{color:var(--muted)}
+.gv-tabs{display:flex;width:100%;margin:0 0 14px}.gv-tabs button{flex:1;min-width:0;padding:6px 4px}
+.gv-now{background:light-dark(#fff4d6,#2a2412);border:1px solid light-dark(#f1d98e,#4a3f1c);border-radius:16px;padding:10px 14px;margin-bottom:12px}.gv-now ul{list-style:none;margin:4px 0 0;padding:0}
+.gv-ph{margin-bottom:10px}.gv-ph.late{background:light-dark(#fde7e4,#3a1d1a)}.gv-ph.ok{opacity:.8}
+.gv-li{display:flex;align-items:center;gap:4px;list-style:none}.gv-li .hh-chk{flex:1}
+.gv-x{flex:none;border:0;background:none;color:var(--muted);min-height:36px;padding:2px 8px;font-size:16px;opacity:.6}.gv-x:hover{opacity:1}
+.gv-add{display:flex;gap:6px;margin:6px 0 4px}.gv-add input{flex:1;min-width:0;margin:0}.gv-ph .gv-add input{background:transparent}.gv-ph .gv-add button{display:none}.gv-ph .gv-add:focus-within button{display:inline-flex}
+.gv-days{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}.gv-day{margin:0;padding:12px 14px}.gv-day h3{margin:0 0 6px;font-size:16px}
+.gv-meal{display:grid;grid-template-columns:110px 1fr;gap:8px;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:none;padding:8px 2px;min-height:44px;align-items:center}
+.gv-meal small{color:var(--muted);font-size:12px}.gv-meal em{font-style:normal;color:var(--muted);font-size:13px}.gv-meal.set span{font-weight:600}.gv-meal.none span,.gv-meal.out span,.gv-meal.take span{font-weight:500}
+.gv-cat h3{margin:14px 0 6px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}.gv-shop .gv-li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 6px 0 10px}
+.gv-cb{gap:8px;align-items:center;margin:6px 0}.gv-cb input{width:auto;margin:0}.gv-hint{color:var(--acc);margin:-4px 0 8px}
+.gv-accs{max-height:50vh;overflow:auto;margin:8px 0}.gv-info textarea{min-height:0}
