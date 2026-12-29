@@ -163,6 +163,14 @@ export function rematch(model, accId, rows, known = []) {
   // „bereits importiert“, aber die Buchung wurde inzwischen gelöscht → Zeile wieder offen
   const keys = new Set(model.ledgerRaw(accId).flatMap(l => bankKeys(l.tx)));
   for (const r of rows) if (r.action === 'skip' && r.why === 'bereits importiert' && !keys.has(r.key)) { r.action = 'new'; r.why = ''; }
+  // abgehakte Zeilen: zugeordnete Buchung inzwischen gelöscht → Zeile neu zuordnen; sonst den aktuellen Stand der Buchung übernehmen
+  let changed = 0;
+  for (const r of rows) {
+    if (!r.match) continue;
+    const cur = (r.matches || [r.match]).map(t => model.v.tx.get(t.id));
+    if (cur.some(t => !t)) { if (r.action === 'match') { r.action = 'new'; r.why = ''; changed++; } r.match = null; r.matches = null; continue; }
+    if (r.matches) r.matches = cur; r.match = cur[0];
+  }
   const fresh = propose(model, accId, rows.map(r => ({ d: r.d, payee: r.payee, purpose: r.purpose, type: r.type, amt: r.amt })));
   const taken = new Set(rows.filter(r => r.action === 'match' && r.match).flatMap(r => (r.matches || [r.match]).map(t => t.id))), kn = new Set(known);
   let n = 0;
@@ -172,7 +180,7 @@ export function rematch(model, accId, rows, known = []) {
     if (f.action === 'match' || !kn.has(f.match.id)) { r.action = 'match'; r.match = f.match; r.matches = f.matches; r.why = f.action === 'match' ? f.why : 'neu erfasst am ' + f.match.d.split('-').reverse().join('.'); (f.matches || [f.match]).forEach(t => taken.add(t.id)); n++; }
     else if (!r.match) { r.match = f.match; r.why = f.why; }
   });
-  return n;
+  return n + changed;
 }
 export function ledgerIds(model, accId, rows) { // Buchungen, die es beim Import schon gab (nur der relevante Zeitraum)
   const ds = rows.map(r => r.d).sort(), from = addDays(ds[0] || '2000-01-01', -70), to = addDays(ds.at(-1) || '2100-01-01', 70);

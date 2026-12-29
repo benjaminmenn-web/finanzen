@@ -31,7 +31,7 @@ async function loadDraft() {
     const keys = new Set([...Vt().tx.values()].flatMap(t => bankKeys(t)));
     for (const r of d.rows) {
       r.match = r.match ? Vt().tx.get(r.match) || null : null;
-      if (r.matches) { r.matches = r.matches.map(id => Vt().tx.get(id)).filter(Boolean); if (r.matches.length < 2) r.matches = undefined; }
+      if (r.matches) { const ms = r.matches.map(id => Vt().tx.get(id)); if (ms.some(t => !t)) { r.match = null; r.matches = undefined; } else r.matches = ms; }
       if (r.action === 'match' && !r.match) r.action = 'new';
       if (r.action === 'new' && keys.has(r.key)) { r.action = 'skip'; r.why = 'bereits importiert'; }
     }
@@ -74,7 +74,7 @@ export function bankImport(view, [accS]) {
   bindPick(view);
   $('#ia').onchange = () => { if (imp) { imp.acc = +$('#ia').value; imp.ibanHit = imp.ibanHit || false; imp.rows = propose(m, imp.acc, imp.rows); drawImport(); saveDraft(); } };
   if (imp) { imp.known ||= ledgerIds(m, imp.acc, imp.rows); if (rematch(m, imp.acc, imp.rows, imp.known)) saveDraft(); drawImport(); } // z. B. nach neu erfasster Buchung
-  else loadDraft().then(d => { if (d && !imp && $('#ir')) { imp = d; $('#ia').value = imp.acc; drawImport(); toast('Angefangener Import wiederhergestellt'); } });
+  else loadDraft().then(d => { if (d && !imp && $('#ir')) { imp = d; $('#ia').value = imp.acc; imp.known ||= ledgerIds(m, imp.acc, imp.rows); if (rematch(m, imp.acc, imp.rows, imp.known)) saveDraft(); drawImport(); toast('Angefangener Import wiederhergestellt'); } });
 }
 // Kontostand-Prüfung: stimmt die App nach dem Übernehmen mit der Bank überein?
 function stmtBal() {
@@ -195,7 +195,7 @@ function drawImport() {
     if (!neu.length && !rows.some(r => r.action === 'match')) return toast('Noch nichts zu übernehmen: gib Umsätzen ein Konto oder hake gebuchte ab.', 'err');
     const ups = [];
     const byTx = new Map(); // mehrere Bankzeilen können dieselbe Buchung abhaken
-    for (const r of rows.filter(r => r.action === 'match')) for (const mt of r.matches || [r.match]) { const t = byTx.get(mt.id) || structuredClone(mt); for (const l of [...t.f, ...t.o]) if (l[0] === imp.acc) l[2] = 'R'; const k = [...new Set([...bankKeys(t), r.key])]; t.bank = k.length === 1 ? k[0] : k; byTx.set(t.id, t); }
+    for (const r of rows.filter(r => r.action === 'match')) for (const mt0 of r.matches || [r.match]) { const mt = Vt().tx.get(mt0.id); if (!mt) continue; const t = byTx.get(mt.id) || structuredClone(mt); for (const l of [...t.f, ...t.o]) if (l[0] === imp.acc) l[2] = 'R'; const k = [...new Set([...bankKeys(t), r.key])]; t.bank = k.length === 1 ? k[0] : k; byTx.set(t.id, t); }
     ups.push(...byTx.values());
     for (const r of neu) ups.push(toTx(m, imp.acc, r));
     const chk = balanceCheck(m, imp.acc, rows, stmtBal()); // vor dem Speichern berechnen (Stand der Zeilen)
