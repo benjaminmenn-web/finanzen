@@ -43,7 +43,7 @@ const loansOf = m => m.meta.loans.filter(l => m.acc(l.acc) && !m.acc(l.acc).inac
 
 function defaults(m) {
   const ent = e => ({ surplus: estimate(m, e).surplus, yield: 1.5, tax: e === 'g' ? 30 : 26.38, growth: 0 });
-  return { years: 10, p: ent('p'), g: ent('g'), dividend: 0, dividendTax: 26.38, loans: {}, once: [], cmp: { loan: null, amount: 5000, rate1: 3, months1: 4, rate2: 1.5, free: 1000, total: savings(m), tax: 26.38 } };
+  return { years: 10, p: ent('p'), g: ent('g'), dividend: 0, dividendTax: 26.38, loans: {}, once: [], cmp: { loan: null, amount: 5000, rate1: 3, until: addMonths(today(), 4), rate2: 1.5, free: 1000, total: savings(m), tax: 26.38 } };
 }
 function current(m) {
   const saved = m.meta.planer || null, key = JSON.stringify(saved);
@@ -53,7 +53,7 @@ function current(m) {
 function run(m, a, months = a.years * 12) {
   const p = startOf(m, 'p'), ents = { p: { ...p, ...a.p } }; let stake = false;
   if (m.hasGmbH) { ents.g = { ...startOf(m, 'g'), ...a.g }; stake = p.stake; }
-  const loans = loansOf(m).map(({ l, i }) => { const o = a.loans[l.id] || {}; return { id: l.id, ent: m.hasGmbH ? m.ent(l.acc) : 'p', kind: l.kind, rest: i.rest, rate: l.rate, rateAfter: o.rateAfter ?? null, fixedUntil: l.fixedUntil, payment: o.payment ?? (i.fixedPlan ? null : i.payment), plan: i.fixedPlan ? i.plan : null, now: o.now || 0, extra: o.extra || 0 }; });
+  const loans = loansOf(m).map(({ l, i }) => { const o = a.loans[l.id] || {}; return { id: l.id, ent: m.hasGmbH ? m.ent(l.acc) : 'p', kind: l.kind, rest: i.rest, rate: l.rate, rateAfter: o.rateAfter ?? null, fixedUntil: l.fixedUntil, payment: o.payment ?? (i.fixedPlan ? null : i.payment), plan: i.fixedPlan ? i.plan : null, cap: i.sonderMax || null, now: o.now || 0, extra: o.extra || 0 }; });
   return simulate({ start: ym(today()), months, ents, stake, loans, once: a.once, dividend: m.hasGmbH ? a.dividend : 0, dividendTax: a.dividendTax });
 }
 
@@ -74,11 +74,11 @@ export function planer(view) {
     <button id="rs">Zurücksetzen</button><button class="primary" id="sv">Plan speichern</button></div></div>
   <div id="res"></div>
   <h2>Annahmen</h2><div class="grid">${showP ? entCard('p', 'Privat') : ''}${showG ? entCard('g', 'GmbH') : ''}</div>
-  <section class="card"><div class="row between"><h2>Darlehen</h2><a href="#darlehen">Darlehen bearbeiten</a></div>${ls.length ? `<div class="pl-loans">${ls.map(({ l, i }) => { const o = a.loans[l.id] || {}, pre = `loans.${l.id}.`; return `<div class="pl-loan"><div><b>${h(l.name)}</b><div class="small muted">${eur(i.rest)} · ${l.rate != null ? num2(l.rate) + ' %' : '0 %'}${l.fixedUntil ? ' · <span>Zinsbindung bis</span> ' + dDE(l.fixedUntil) : ''}</div></div>
+  <section class="card"><div class="row between"><h2>Darlehen</h2><a href="#darlehen">Darlehen bearbeiten</a></div>${ls.length ? `<div class="pl-loans">${ls.map(({ l, i }) => { const o = a.loans[l.id] || {}, pre = `loans.${l.id}.`; return `<div class="pl-loan"><div><b>${h(l.name)}</b><div class="small muted">${eur(i.rest)} · ${l.rate != null ? num2(l.rate) + ' %' : '0 %'}${l.fixedUntil ? ' · <span>Zinsbindung bis</span> ' + dDE(l.fixedUntil) : ''}${i.sonderMax ? ` · <span>Sonderzahlung höchstens ${eur(i.sonderMax, true)} pro Kalenderjahr</span>` : ''}</div></div>
       <div class="pl-in">${i.fixedPlan ? '<p class="small muted">Fester Tilgungsplan</p>' : inp(pre + 'payment', o.payment ?? i.payment, '€', 'Rate pro Monat')}${l.kind === 'in' ? inp(pre + 'now', o.now, '€', 'Sonderzahlung jetzt') + inp(pre + 'extra', o.extra, '€', 'Sonderzahlung jeden Dezember') : ''}${l.fixedUntil ? inp(pre + 'rateAfter', o.rateAfter, '%', 'Zins nach Zinsbindung') : ''}</div><p class="small" data-lo="${l.id}"></p></div>`; }).join('')}</div>` : '<p class="muted">Noch keine Darlehen in diesem Bereich.</p>'}</section>
   <section class="card"><div class="row between"><h2>Einmalige Beträge</h2><button id="ao">+ Betrag</button></div><div id="once"></div></section>
   <section class="card" id="cmp"><h2>Sonderzahlung oder Tagesgeld?</h2><div class="g3"><label>Darlehen<select id="cl">${ls.filter(x => x.l.kind === 'in' && !x.i.fixedPlan && x.l.rate).map(x => `<option value="${x.l.id}"${x.l.id === a.cmp.loan ? ' selected' : ''}>${h(x.l.name)} (${num2(x.l.rate)} %)</option>`).join('')}</select></label>
-      ${inp('cmp.amount', a.cmp.amount, '€', 'Betrag')}${inp('cmp.total', a.cmp.total, '€', 'Tagesgeld insgesamt')}${inp('cmp.rate1', a.cmp.rate1, '%', 'Tagesgeld Neukundenzins')}${inp('cmp.months1', a.cmp.months1, 'Mon.', 'Gilt für')}${inp('cmp.rate2', a.cmp.rate2, '%', 'Danach')}${inp('cmp.free', a.cmp.free, '€', 'Sparerpauschbetrag pro Jahr')}</div><div id="cres"></div></section>
+      ${inp('cmp.amount', a.cmp.amount, '€', 'Betrag')}${inp('cmp.total', a.cmp.total, '€', 'Tagesgeld insgesamt')}${inp('cmp.rate1', a.cmp.rate1, '%', 'Tagesgeld Neukundenzins')}<label>Gilt bis<input type="date" id="cu" value="${a.cmp.until || ''}"></label>${inp('cmp.rate2', a.cmp.rate2, '%', 'Danach')}${inp('cmp.free', a.cmp.free, '€', 'Sparerpauschbetrag pro Jahr')}</div><div id="cres"></div></section>
   <section class="card"><details id="yt"><summary>Zahlen nach Jahren</summary><div class="scroll" id="yrsT"></div></details></section>
   <p class="small muted">Modellrechnung mit gleichbleibenden Annahmen, keine Beratung. Ausgangspunkt sind deine heutigen Kontostände. Frei werdende Raten bleiben als Guthaben liegen.</p>`;
 
@@ -103,13 +103,14 @@ export function planer(view) {
   };
   const drawCmp = () => {
     const id = +$('#cl').value, x = ls.find(q => q.l.id === id); if (!x) { $('#cres').innerHTML = '<p class="muted">Dafür braucht es ein Darlehen mit Zinssatz und Monatsrate.</p>'; return; }
-    const loan = { rest: x.i.rest, rate: x.l.rate, payment: a.loans[id]?.payment ?? x.i.payment }, c = { ...a.cmp, tax: a.p.tax };
+    const loan = { rest: x.i.rest, rate: x.l.rate, payment: a.loans[id]?.payment ?? x.i.payment }, c = { ...a.cmp, tax: a.p.tax, months1: a.cmp.until ? Math.max(0, (Date.parse(a.cmp.until) - Date.parse(today())) / 864e5 / 30.4375) : 0 };
     if (m.hasGmbH && m.ent(x.l.acc) === 'g') { c.tax = a.g.tax; c.free = 0; }
     const toEnd = x.l.fixedUntil ? Math.max(0, x.i.monthsToFixed) : 0;
     const hs = [[12, '12 Monate']]; if (toEnd > 12) hs.push([toEnd, 'Bis Ende der Zinsbindung']); else hs.push([60, '5 Jahre']);
     const res = hs.map(([n, t]) => ({ t, r: compareExtra(loan, a.cmp.amount, c, n) })), d = res[0].r.diff, dl = res[1].r.diff;
     const verdict = Math.abs(d) < 1 && Math.abs(dl) < 1 ? 'Beides ist praktisch gleich gut.' : d >= 0 && dl >= 0 ? 'Die Sonderzahlung bringt mehr.' : d < 0 && dl < 0 ? 'Tagesgeld bringt mehr.' : d < 0 ? 'Tagesgeld bringt im ersten Jahr mehr, auf Dauer die Sonderzahlung.' : 'Die Sonderzahlung bringt im ersten Jahr mehr, auf Dauer das Tagesgeld.';
-    $('#cres').innerHTML = `<p class="mid">${verdict}</p><table class="list"><tr><th></th>${res.map(q => `<th class="num">${q.t}</th>`).join('')}</tr>
+    const cap = x.i.sonderMax;
+    $('#cres').innerHTML = `${cap && a.cmp.amount > cap ? `<p class="note neg">Erlaubt sind höchstens ${eur(cap)} pro Kalenderjahr.</p>` : ''}<p class="mid">${verdict}</p><table class="list"><tr><th></th>${res.map(q => `<th class="num">${q.t}</th>`).join('')}</tr>
       <tr><td>Gesparte Darlehenszinsen</td>${res.map(q => `<td class="num">${eur(q.r.saved)}</td>`).join('')}</tr><tr><td>Tagesgeld nach Steuern</td>${res.map(q => `<td class="num">${eur(q.r.net)}</td>`).join('')}</tr>
       <tr class="sum"><td>Vorteil der Sonderzahlung</td>${res.map(q => `<td class="num ${cls(q.r.diff)}">${eur(q.r.diff)}</td>`).join('')}</tr></table>
       ${a.cmp.total > 0 ? `<p>${a.cmp.total >= a.cmp.amount ? `Nach der Sonderzahlung bleiben ${eur(a.cmp.total - a.cmp.amount, true)} auf dem Tagesgeld.` : 'So viel Tagesgeld ist nicht da.'}</p>` : ''}
@@ -122,6 +123,7 @@ export function planer(view) {
   view.oninput = e => { const p = e.target.dataset.p; if (!p) return; const raw = e.target.value.trim(), v = parseNum(raw.replace(/[%−]/g, c => c === '−' ? '-' : '')); if (isNaN(v)) return; setPath(a, p, raw === '' && p.startsWith('loans.') ? undefined : v); draw(); };
   view.onchange = null;
   $('#yrs').onchange = e => { a.years = +e.target.value; draw(); };
+  $('#cu').onchange = e => { a.cmp.until = e.target.value || null; drawCmp(); };
   $('#cl').onchange = e => { a.cmp.loan = +e.target.value; drawCmp(); };
   $('#rs').onclick = () => { draft = null; planer(view); toast('Zurückgesetzt'); };
   $('#sv').onclick = async () => { const v = clone(a); draftOf = JSON.stringify(v); await Vt().saveMeta(meta => { meta.planer = v; }); toast('Gespeichert'); };
@@ -158,14 +160,14 @@ function bindChart(root) {
 }
 
 // ---------- Darlehen aus CSV-Datei übernehmen ----------
-// Spalten (Semikolon, UTF-8): Name;Bereich;Gläubiger;Restschuld;Stand;Sollzins;Rate;Ratentag;Zinsbindung;Sonderzahlung Dezember;Notiz
+// Spalten (Semikolon, UTF-8): Name;Bereich;Gläubiger;Restschuld;Stand;Sollzins;Rate;Ratentag;Zinsbindung;Sonderzahlung Dezember;Notiz;Ursprungsbetrag;Sondertilgung %
 export function parseLoanCsv(text) {
   const rows = text.replace(/^\ufeff/, '').split(/\r?\n/).filter(x => x.trim()).map(x => x.split(';').map(c => c.trim().replace(/^"|"$/g, '')));
   const head = (rows.shift() || []).map(x => x.toLowerCase()), col = k => head.indexOf(k.toLowerCase());
   if (col('Name') < 0 || col('Restschuld') < 0) throw new Error('Die Datei braucht mindestens die Spalten Name und Restschuld.');
   const iso = s => { const q = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s || ''); return q ? `${q[3]}-${q[2].padStart(2, '0')}-${q[1].padStart(2, '0')}` : /^\d{4}-\d\d-\d\d$/.test(s || '') ? s : null; };
   const out = rows.map(r => { const g = k => col(k) < 0 ? '' : r[col(k)] || ''; const n = k => { const v = g(k); if (v === '') return null; const x = parseNum(v); if (isNaN(x)) throw new Error(`„${v}“ ist keine Zahl (${k}, ${g('Name')}).`); return x; };
-    return { name: g('Name'), ent: /gmbh/i.test(g('Bereich')) ? 'g' : 'p', bank: g('Gläubiger'), rest: n('Restschuld'), asOf: iso(g('Stand')) || today(), rate: n('Sollzins'), payment: n('Rate'), payDay: n('Ratentag'), fixedUntil: iso(g('Zinsbindung')), extra: n('Sonderzahlung Dezember'), note: g('Notiz') }; }).filter(x => x.name && x.rest);
+    return { name: g('Name'), ent: /gmbh/i.test(g('Bereich')) ? 'g' : 'p', bank: g('Gläubiger'), rest: n('Restschuld'), asOf: iso(g('Stand')) || today(), rate: n('Sollzins'), payment: n('Rate'), payDay: n('Ratentag'), fixedUntil: iso(g('Zinsbindung')), extra: n('Sonderzahlung Dezember'), amount: n('Ursprungsbetrag'), extraPct: n('Sondertilgung %'), note: g('Notiz') }; }).filter(x => x.name && x.rest);
   if (!out.length) throw new Error('In der Datei stehen keine Darlehen.');
   return out;
 }
@@ -183,10 +185,10 @@ export async function importLoans(file) {
       await Vt().saveMeta(meta => { list.forEach((x, k) => {
         if (sel[k] === 'skip') return;
         let l = meta.loans.find(q => String(q.id) === sel[k]);
-        const v = { bank: x.bank, rate: x.rate, payment: x.payment, payDay: x.payDay, fixedUntil: x.fixedUntil, note: x.note };
+        const v = { bank: x.bank, rate: x.rate, payment: x.payment, payDay: x.payDay, fixedUntil: x.fixedUntil, note: x.note, amount: x.amount, extraPct: x.extraPct };
         if (l) { for (const [f, w] of Object.entries(v)) if (w != null && w !== '' && (l[f] == null || l[f] === '')) l[f] = w; }
         else { const acc = addLoanAccount(meta, { kind: 'in', ent: x.ent, name: x.name, ob: -x.rest, date: x.asOf });
-          l = { id: Math.max(0, ...meta.loans.map(q => +q.id || 0)) + 1, acc, name: x.name, kind: 'in', amount: null, start: null, extraPct: null, ...v }; meta.loans.push(l); }
+          l = { id: Math.max(0, ...meta.loans.map(q => +q.id || 0)) + 1, acc, name: x.name, kind: 'in', start: null, ...v }; meta.loans.push(l); }
         if (x.extra && meta.planer) { meta.planer.loans ??= {}; (meta.planer.loans[l.id] ??= {}).extra ??= x.extra; }
         else if (x.extra) { const p = clone(defaults(m)); p.loans[l.id] = { extra: x.extra }; meta.planer = p; }
       }); });
