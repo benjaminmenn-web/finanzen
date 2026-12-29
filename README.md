@@ -69,6 +69,8 @@ Ohne Build-Server: `docs/` ist bereits fertig gebaut und kann direkt veröffentl
 | `src/vault.js` | Entschlüsselte Daten im Speicher, Speichern mit Konflikterkennung |
 | `src/model.js` | Salden, Budgets, Auswertungen, Vorschläge |
 | `src/loans.js` | Annuitätendarlehen, Zinsbindung, Aufteilung Zins/Tilgung |
+| `src/forecast.js` | Rechenlogik Vermögensplaner und Vergleich Sonderzahlung/Tagesgeld |
+| `src/planer.js` | Oberfläche Vermögensplaner, Darlehen aus CSV-Datei |
 | `src/bankimport.js` | CSV-Import und Auto-Kontierung |
 | `src/mpimport.js` | Übernahme aus MoneyPlan (.accdb) |
 | `src/backup.js` | Backups und Exporte |

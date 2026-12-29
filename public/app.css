@@ -190,3 +190,15 @@ table.plan td.b{font-weight:650}
 .gv-cat h3{margin:14px 0 6px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}.gv-shop .gv-li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 6px 0 10px}
 .gv-cb{gap:8px;align-items:center;margin:6px 0}.gv-cb input{width:auto;margin:0}.gv-hint{color:var(--acc);margin:-4px 0 8px}
 .gv-accs{max-height:50vh;overflow:auto;margin:8px 0}.gv-info textarea{min-height:0}
+
+/* Vermögensplaner */
+.unit{display:flex;align-items:center;gap:6px;margin-top:4px}.unit input{flex:1;color:var(--ink);text-align:right;font-variant-numeric:tabular-nums}.unit i{font-style:normal;min-width:1.4em}
+label:has(>.unit),#cmp label{align-self:end}label.btn{margin:0;color:var(--ink)}
+.pl-loan{padding:14px 0;border-top:1px solid var(--line)}.pl-loan:first-child{border-top:0;padding-top:0}.pl-in{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 12px;margin-top:8px;align-items:end}.pl-loan p{margin:0}
+.pl-chart{display:grid;grid-template-columns:62px minmax(0,1fr);grid-template-rows:240px 22px;margin:18px 0 4px}
+.pl-y,.pl-years{position:relative;font-size:12px;color:var(--muted)}.pl-y span{position:absolute;right:8px;transform:translateY(-50%);white-space:nowrap}.pl-years{grid-column:2}.pl-years span{position:absolute;top:5px;transform:translateX(-50%)}
+.pl-plot{position:relative;touch-action:pan-y}.pl-plot svg{width:100%;height:100%;display:block;overflow:visible}.pl-plot svg *{vector-effect:non-scaling-stroke}
+.pl-plot line{stroke:var(--line);stroke-width:1}.pl-plot line.zero{stroke:var(--muted)}.pl-plot polyline{fill:none;stroke:var(--acc);stroke-width:2;stroke-linejoin:round}.pl-plot polyline.old{stroke:var(--muted);stroke-dasharray:5 4}
+.pl-x{position:absolute;top:0;bottom:0;width:1px;background:var(--muted);pointer-events:none}.pl-tip{position:absolute;top:4px;display:grid;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;white-space:nowrap;pointer-events:none;box-shadow:0 4px 14px rgb(0 0 0/.15)}.pl-tip span{color:var(--muted)}
+.pl-leg{display:flex;gap:16px;flex-wrap:wrap}.pl-leg i{display:inline-block;width:18px;border-top:2px solid var(--acc);vertical-align:middle;margin-right:6px}.pl-leg i.old{border-top:2px dashed var(--muted)}
+.scroll{overflow-x:auto}

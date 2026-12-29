@@ -10,6 +10,7 @@ import * as V1 from './views1.js';
 import * as V2 from './views2.js';
 import * as V3 from './views3.js';
 import * as V4 from './views4.js';
+import { planer } from './planer.js';
 import { takeSharedFiles } from './receipts.js';
 import { startI18n, lang, setLang } from './i18n.js';
 import * as HH from './haushalt.js';
@@ -21,7 +22,7 @@ const root = () => $('#app');
 
 const NAV = [
   ['start', 'Übersicht', V1.start], ['buchungen', 'Buchungen', V1.buchungen], ['konten', 'Konten', V1.konten],
-  ['import', 'Bank-Import', V2.bankImport], ['budgets', 'Budgets', V2.budgets], ['cashflow', 'Cashflow-Plan', V4.cashflow], ['darlehen', 'Darlehen', V2.darlehen],
+  ['import', 'Bank-Import', V2.bankImport], ['budgets', 'Budgets', V2.budgets], ['cashflow', 'Cashflow-Plan', V4.cashflow], ['darlehen', 'Darlehen', V2.darlehen], ['planer', 'Vermögensplaner', planer],
   ['projekte', 'Projekte', V2.projekte], ['dauerauftraege', 'Daueraufträge', V2.dauerauftraege], ['auswertung', 'Auswertung', V2.auswertung],
   ['belege', 'Belege', V2.belege], ['einstellungen', 'Einstellungen', V3.einstellungen]
 ];

@@ -4,6 +4,7 @@ import { h, $, $$, eur, dDE, monDE, cls, toast, modal, confirmBox, accOptions, p
 import { today, ym, r2, txAmount, addMonths } from './model.js';
 import { newId } from './vault.js';
 import { encryptJSON, decryptJSON } from './crypto.js';
+import { addLoanAccount, importLoans } from './planer.js';
 import { loanInfo, genPlan, splitPayment as splitLoan, interestAccOf } from './loans.js';
 import { readStatement, propose, toTx, bankKeys, rematch, ledgerIds, cleanPayee, statementEnd, balanceCheck } from './bankimport.js';
 import { categorize, readReceipt } from './ai.js';
@@ -293,7 +294,7 @@ export function darlehen(view) {
   const list = m.meta.loans.filter(l => !m.acc(l.acc)?.inactive && m.inScope(l.acc)).map(l => ({ l, i: loanInfo(m, l) }));
   const ins = list.filter(x => x.l.kind === 'in'), outs = list.filter(x => x.l.kind === 'out');
   const sumRest = r2(ins.reduce((s, x) => s + x.i.rest, 0));
-  view.innerHTML = `<div class="row between"><h1>Darlehen</h1><button id="nl">+ Darlehen</button></div>
+  view.innerHTML = `<div class="row between"><h1>Darlehen</h1><div class="row"><label class="btn">Aus Datei<input type="file" id="lcsv" accept=".csv,text/csv" hidden></label><button id="nl">+ Darlehen</button></div></div>
   <div class="kpis card"><div><p class="label">Restschuld gesamt</p><p class="mid">${eur(sumRest, true)}</p></div><div><p class="label">Raten / Monat</p><p class="mid">${eur(ins.filter(x => !x.i.fixedPlan).reduce((s, x) => s + (x.i.payment || 0), 0), true)}</p></div><div><p class="label">davon Zinsen</p><p class="mid">${eur(ins.filter(x => !x.i.fixedPlan).reduce((s, x) => s + (x.i.zinsNow || 0), 0), true)}</p></div></div>
   <div class="grid">${ins.map(card).join('')}</div>
   ${outs.length ? `<h2>Verliehenes Geld</h2><div class="grid">${outs.map(card).join('')}</div>` : ''}
@@ -314,6 +315,7 @@ export function darlehen(view) {
   }
   view.onclick = e => { const id = e.target.dataset.edit; if (id) editLoan(m.meta.loans.find(l => String(l.id) === id)); };
   $('#nl').onclick = () => editLoan(null);
+  $('#lcsv').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importLoans(f); };
 }
 function planByYear(plan, fixed) {
   const y = new Map(); for (const r of plan) { const k = r.d.slice(0, 4); const o = y.get(k) || { z: 0, t: 0, rest: 0 }; o.z += r.zins; o.t += r.tilg + r.sonder; o.rest = r.rest; y.set(k, o); }
@@ -355,9 +357,7 @@ function editLoan(l) {
     if (v.intAcc && +f.acc.value && !m.sameEnt(v.intAcc, +f.acc.value)) return toast('Das Zinskonto muss zum selben Bereich gehören wie das Darlehen (Privat oder GmbH).', 'err');
     let acc = +f.acc.value || null;
     await Vt().saveMeta(meta => {
-      if (!acc) { const le = M().hasGmbH && M().scope === 'g' ? 'g' : 'p', inLe = c => c.cls === 3 && (c.ent || 'p') === le;
-        const cat = meta.cats.find(c => inLe(c) && (v.kind === 'in' ? /aufgenommen|darlehen/i.test(c.name) : /verliehen/i.test(c.name))) || meta.cats.find(inLe) || meta.cats.find(c => c.cls === 3);
-        acc = Math.max(...meta.accounts.map(a => a.id)) + 1; meta.accounts.push({ id: acc, cat: cat.id, ent: le, name: v.name, inactive: false, ob: v.kind === 'in' ? -(v.amount || 0) : (v.amount || 0), obDate: v.start, iban: '', bic: '' }); }
+      if (!acc) acc = addLoanAccount(meta, { kind: v.kind, ent: M().hasGmbH && M().scope === 'g' ? 'g' : 'p', name: v.name, ob: v.kind === 'in' ? -(v.amount || 0) : (v.amount || 0), date: v.start });
       const x = meta.loans.find(y => y.id === l.id);
       if (x) Object.assign(x, v, { acc }); else meta.loans.push({ ...l, ...v, acc });
     });
