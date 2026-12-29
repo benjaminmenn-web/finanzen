@@ -37,11 +37,13 @@ function estimate(m, ent) {
   const zins = loansOf(m).filter(x => x.l.kind === 'in' && !x.i.fixedPlan && (!m.hasGmbH || m.ent(x.l.acc) === ent)).reduce((s, x) => s + (x.i.zinsNow || 0), 0);
   return { surplus: Math.round(avg + zins), n: use.length };
 }
+// Startwert für das gesamte Tagesgeld: private Konten der Kategorie Sparkonten
+const savings = m => Math.max(0, Math.round(m.meta.accounts.filter(a => !a.inactive && m.isMoney(a.id) && m.ent(a.id) === 'p' && /spar|tagesgeld/i.test((m.catMap().get(a.cat)?.name || '') + ' ' + a.name)).reduce((s, a) => s + m.balance(a.id), 0)));
 const loansOf = m => m.meta.loans.filter(l => m.acc(l.acc) && !m.acc(l.acc).inactive).map(l => ({ l, i: loanInfo(m, l) }));
 
 function defaults(m) {
   const ent = e => ({ surplus: estimate(m, e).surplus, yield: 1.5, tax: e === 'g' ? 30 : 26.38, growth: 0 });
-  return { years: 10, p: ent('p'), g: ent('g'), dividend: 0, dividendTax: 26.38, loans: {}, once: [], cmp: { loan: null, amount: 5000, rate1: 3, months1: 4, rate2: 1.5, free: 0, tax: 26.38 } };
+  return { years: 10, p: ent('p'), g: ent('g'), dividend: 0, dividendTax: 26.38, loans: {}, once: [], cmp: { loan: null, amount: 5000, rate1: 3, months1: 4, rate2: 1.5, free: 1000, total: savings(m), tax: 26.38 } };
 }
 function current(m) {
   const saved = m.meta.planer || null, key = JSON.stringify(saved);
@@ -76,7 +78,7 @@ export function planer(view) {
       <div class="pl-in">${i.fixedPlan ? '<p class="small muted">Fester Tilgungsplan</p>' : inp(pre + 'payment', o.payment ?? i.payment, '€', 'Rate pro Monat')}${l.kind === 'in' ? inp(pre + 'now', o.now, '€', 'Sonderzahlung jetzt') + inp(pre + 'extra', o.extra, '€', 'Sonderzahlung jeden Dezember') : ''}${l.fixedUntil ? inp(pre + 'rateAfter', o.rateAfter, '%', 'Zins nach Zinsbindung') : ''}</div><p class="small" data-lo="${l.id}"></p></div>`; }).join('')}</div>` : '<p class="muted">Noch keine Darlehen in diesem Bereich.</p>'}</section>
   <section class="card"><div class="row between"><h2>Einmalige Beträge</h2><button id="ao">+ Betrag</button></div><div id="once"></div></section>
   <section class="card" id="cmp"><h2>Sonderzahlung oder Tagesgeld?</h2><div class="g3"><label>Darlehen<select id="cl">${ls.filter(x => x.l.kind === 'in' && !x.i.fixedPlan && x.l.rate).map(x => `<option value="${x.l.id}"${x.l.id === a.cmp.loan ? ' selected' : ''}>${h(x.l.name)} (${num2(x.l.rate)} %)</option>`).join('')}</select></label>
-      ${inp('cmp.amount', a.cmp.amount, '€', 'Betrag')}${inp('cmp.rate1', a.cmp.rate1, '%', 'Tagesgeld Neukundenzins')}${inp('cmp.months1', a.cmp.months1, 'Mon.', 'Gilt für')}${inp('cmp.rate2', a.cmp.rate2, '%', 'Danach')}${inp('cmp.free', a.cmp.free, '€', 'Freier Sparerpauschbetrag pro Jahr')}</div><div id="cres"></div></section>
+      ${inp('cmp.amount', a.cmp.amount, '€', 'Betrag')}${inp('cmp.total', a.cmp.total, '€', 'Tagesgeld insgesamt')}${inp('cmp.rate1', a.cmp.rate1, '%', 'Tagesgeld Neukundenzins')}${inp('cmp.months1', a.cmp.months1, 'Mon.', 'Gilt für')}${inp('cmp.rate2', a.cmp.rate2, '%', 'Danach')}${inp('cmp.free', a.cmp.free, '€', 'Sparerpauschbetrag pro Jahr')}</div><div id="cres"></div></section>
   <section class="card"><details id="yt"><summary>Zahlen nach Jahren</summary><div class="scroll" id="yrsT"></div></details></section>
   <p class="small muted">Modellrechnung mit gleichbleibenden Annahmen, keine Beratung. Ausgangspunkt sind deine heutigen Kontostände. Frei werdende Raten bleiben als Guthaben liegen.</p>`;
 
@@ -110,6 +112,7 @@ export function planer(view) {
     $('#cres').innerHTML = `<p class="mid">${verdict}</p><table class="list"><tr><th></th>${res.map(q => `<th class="num">${q.t}</th>`).join('')}</tr>
       <tr><td>Gesparte Darlehenszinsen</td>${res.map(q => `<td class="num">${eur(q.r.saved)}</td>`).join('')}</tr><tr><td>Tagesgeld nach Steuern</td>${res.map(q => `<td class="num">${eur(q.r.net)}</td>`).join('')}</tr>
       <tr class="sum"><td>Vorteil der Sonderzahlung</td>${res.map(q => `<td class="num ${cls(q.r.diff)}">${eur(q.r.diff)}</td>`).join('')}</tr></table>
+      ${a.cmp.total > 0 ? `<p>${a.cmp.total >= a.cmp.amount ? `Nach der Sonderzahlung bleiben ${eur(a.cmp.total - a.cmp.amount, true)} auf dem Tagesgeld.` : 'So viel Tagesgeld ist nicht da.'}</p>` : ''}
       <p class="small muted">Gleichstand bei dauerhaft ${num2(x.l.rate)} % Tagesgeld, solange der Pauschbetrag reicht, sonst ${num2(x.l.rate / (1 - c.tax / 100))} %. Eine Sonderzahlung bekommst du nicht zurück: Behalte deine Notreserve.</p>`;
   };
   drawOnce(); draw();

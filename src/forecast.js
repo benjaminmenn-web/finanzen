@@ -60,16 +60,17 @@ export function simulate(s) {
 }
 
 // Sonderzahlung gegen Tagesgeld, jeweils nach n Monaten.
-// loan: {rest, rate, payment}; cash: {rate1, months1, rate2, tax, free} – free = noch freier Sparerpauschbetrag pro Jahr
+// loan: {rest, rate, payment}; cash: {rate1, months1, rate2, tax, free, total} – free = Sparerpauschbetrag pro Jahr,
+// total = gesamtes Tagesgeld inkl. amount: Zinsen auf den Rest verbrauchen den Pauschbetrag zuerst, der Rest bleibt in beiden Fällen gleich
 export function compareExtra(loan, amount, cash, n) {
   amount = Math.min(amount, loan.rest);
   const a = { ...loan, kind: 'in' }, b = { ...loan, kind: 'in', rest: r2(loan.rest - amount) };
   const strip = l => { delete l.now; delete l.extra; delete l.fixedUntil; return l; }; strip(a); strip(b);
-  let saved = 0, bal = amount, year = 0, gross = 0, tax = 0;
+  const others = Math.max(0, (cash.total || 0) - amount); let saved = 0, bal = amount, year = 0, oy = 0, gross = 0, tax = 0;
   for (let i = 1; i <= n; i++) {
     saved += stepLoan(a, '2000-01').zins - stepLoan(b, '2000-01').zins;
-    year += bal * (i <= (cash.months1 || 0) ? cash.rate1 : cash.rate2) / 1200;
-    if (i % 12 === 0 || i === n) { const t = Math.max(0, year - (cash.free || 0)) * (cash.tax || 0) / 100; gross += year; tax += t; bal += year - t; year = 0; }
+    const rate = (i <= (cash.months1 || 0) ? cash.rate1 : cash.rate2) / 1200; year += bal * rate; oy += others * rate;
+    if (i % 12 === 0 || i === n) { const over = x => Math.max(0, x - (cash.free || 0)), t = (over(oy + year) - over(oy)) * (cash.tax || 0) / 100; gross += year; tax += t; bal += year - t; year = oy = 0; }
   }
   return { saved: r2(saved), gross: r2(gross), tax: r2(tax), net: r2(gross - tax), diff: r2(saved - (gross - tax)) };
 }
