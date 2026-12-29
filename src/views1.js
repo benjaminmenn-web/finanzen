@@ -74,7 +74,7 @@ export async function bookRecurring(list) {
 }
 
 // ---------- Buchungsliste ----------
-const flt = { q: '', acc: '', from: '', to: '', open: false, rec: '', limit: 150 };
+const flt = { q: '', acc: '', from: '', to: '', open: false, rec: '', amin: '', amax: '', limit: 150 };
 // Abgleich-Status einer Buchung: 'bank' = mit Bankumsatz verknüpft (Import), 'rec' = von Hand abgeglichen, 'open' = Geldkonto noch nicht abgeglichen, '' = kein Geldkonto
 export function recOf(m, t, accId) {
   const money = [...t.f, ...t.o].filter(l => accId ? l[0] === accId : m.isMoney(l[0]));
@@ -90,16 +90,19 @@ export function buchungen(view) {
   <form class="filters" id="ff"><input type="search" name="q" placeholder="Suchen: Text, Betrag, Notiz" value="${h(flt.q)}">
   <select name="acc">${accOptions(m, +flt.acc || null, { empty: 'Alle Konten', includeInactive: true })}</select>
   <input type="date" name="from" value="${flt.from}" aria-label="von"><input type="date" name="to" value="${flt.to}" aria-label="bis">
-  <select name="rec" aria-label="Abgleich"><option value="">Alle Buchungen</option><option value="bank"${flt.rec === 'bank' ? ' selected' : ''}>✓ mit Bank verknüpft</option><option value="rec"${flt.rec === 'rec' ? ' selected' : ''}>✓ von Hand abgeglichen</option><option value="open"${flt.rec === 'open' ? ' selected' : ''}>noch nicht abgeglichen</option></select></form>
+  <select name="rec" aria-label="Abgleich"><option value="">Alle Buchungen</option><option value="bank"${flt.rec === 'bank' ? ' selected' : ''}>✓ mit Bank verknüpft</option><option value="rec"${flt.rec === 'rec' ? ' selected' : ''}>✓ von Hand abgeglichen</option><option value="open"${flt.rec === 'open' ? ' selected' : ''}>noch nicht abgeglichen</option></select>
+  <input name="amin" inputmode="decimal" placeholder="Betrag ab €" value="${h(flt.amin)}" aria-label="Betrag ab"><input name="amax" inputmode="decimal" placeholder="Betrag bis €" value="${h(flt.amax)}" aria-label="Betrag bis"></form>
   <div id="tl"></div>`;
   const f = $('#ff');
   const draw = () => {
     const q = flt.q.trim().toLowerCase(), qn = parseNum(flt.q), acc = +flt.acc;
+    const num = s => { const x = parseNum(String(s).replace('-', '')); return s === '' || isNaN(x) ? null : Math.abs(x); }, amin = num(flt.amin), amax = num(flt.amax);
     let n = 0; const rows = [];
     for (const t of Vt().sortedTx()) {
       if (!m.txInScope(t)) continue;
       if (flt.from && t.d < flt.from) continue; if (flt.to && t.d > flt.to) continue;
       if (acc && !t.f.some(l => l[0] === acc) && !t.o.some(l => l[0] === acc)) continue;
+      if (amin != null || amax != null) { const a = txAmount(t); if ((amin != null && a < amin - 0.004) || (amax != null && a > amax + 0.004)) continue; }
       if (flt.rec && recOf(m, t, acc && m.isMoney(acc) ? acc : null) !== flt.rec) continue;
       if (q && !(t.t.toLowerCase().includes(q) || (t.n || '').toLowerCase().includes(q) || (!isNaN(qn) && qn && (Math.abs(txAmount(t) - Math.abs(qn)) < 0.005 || [...t.f, ...t.o].some(l => Math.abs(l[1] - Math.abs(qn)) < 0.005))) || [...t.f, ...t.o].some(l => m.accName(l[0]).toLowerCase().includes(q)))) continue;
       n++; if (rows.length < flt.limit) rows.push(t);
@@ -108,7 +111,7 @@ export function buchungen(view) {
     $('#more')?.addEventListener('click', () => { flt.limit += 300; draw(); });
     bindTxRows($('#tl'));
   };
-  f.oninput = () => { Object.assign(flt, { q: f.q.value, acc: f.acc.value, from: f.from.value, to: f.to.value, rec: f.rec.value, limit: 150 }); clearTimeout(f._t); f._t = setTimeout(draw, 150); };
+  f.oninput = () => { Object.assign(flt, { q: f.q.value, acc: f.acc.value, from: f.from.value, to: f.to.value, rec: f.rec.value, amin: f.amin.value.trim(), amax: f.amax.value.trim(), limit: 150 }); clearTimeout(f._t); f._t = setTimeout(draw, 150); };
   f.onsubmit = e => e.preventDefault();
   $('#nb').onclick = () => editTx(null);
   draw();

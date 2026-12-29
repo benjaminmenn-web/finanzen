@@ -59,13 +59,13 @@ nav.tabbar{display:none}
 /* Tabellen */
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th{font-size:12px;font-weight:600;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
-td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}.num{text-align:right;white-space:nowrap}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}.num{text-align:right;white-space:nowrap}.num .small{white-space:normal;min-width:10em;max-width:22em;margin-left:auto}
 table.list td{padding:6px 4px}table.list tr.sum td{font-weight:700;border-bottom:0}table.list tr.hl td{background:var(--soft);font-weight:650}
 table.tx tbody tr{cursor:pointer}table.tx tbody tr:hover td{background:var(--soft)}
 tr.due td{background:light-dark(#fff6e5,#2a2210)}tr.muted td{color:var(--muted)}
 .imp tr.match td{opacity:.7}.imp tr.skip td{opacity:.45}.imp tr.done td{background:color-mix(in srgb,var(--pos) 9%,transparent)}.donechk{display:flex;gap:6px;align-items:center;margin-top:4px;cursor:pointer}.donechk input{width:auto;margin:0}.imp td input,.imp td select{margin:2px 0;padding:6px 8px}
 .showinact tr.inact{display:table-row}tr.inact{display:none}
-.filters{display:grid;grid-template-columns:2fr 1.5fr 1fr 1fr;gap:8px;margin-bottom:12px}@media(max-width:700px){.filters{grid-template-columns:1fr 1fr}.filters input[type=search]{grid-column:1/-1}}
+.filters{display:grid;grid-template-columns:2fr 1.5fr 1fr 1fr;grid-auto-flow:row dense;gap:8px;margin-bottom:12px}@media(max-width:700px){.filters{grid-template-columns:1fr 1fr}.filters input[type=search]{grid-column:1/-1}}
 .hints{padding-left:18px;margin:0}.hints li{margin:0 0 8px}
 @media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--muted);font-size:12px}.stack td:empty{display:none}}
 /* Balken & Diagramme */
