@@ -82,8 +82,9 @@ export function planer(view) {
   <section class="card"><details id="yt"><summary>Zahlen nach Jahren</summary><div class="scroll" id="yrsT"></div></details></section>
   <p class="small muted">Modellrechnung mit gleichbleibenden Annahmen, keine Beratung. Ausgangspunkt sind deine heutigen Kontostände. Frei werdende Raten bleiben als Guthaben liegen.</p>`;
 
-  const drawOnce = () => { $('#once').innerHTML = a.once.length ? `<table class="list">${a.once.map((o, k) => `<tr><td>${monDE(o.mon, true)}</td><td>${h(o.text)}${m.hasGmbH ? ` <span class="tag">${o.ent === 'g' ? 'GmbH' : 'Privat'}</span>` : ''}</td><td class="num ${cls(o.amt)}">${eur(o.amt)}</td><td class="num"><button class="link" data-del="${k}">Löschen</button></td></tr>`).join('')}</table>` : '<p class="small muted">Zum Beispiel ein Autokauf, eine Steuererstattung oder ein neuer Kredit.</p>'; };
+  const drawOnce = () => { $('#once').innerHTML = a.once.length ? `<table class="list">${a.once.map((o, k) => `<tr><td>${monDE(o.mon, true)}</td><td>${h(o.text)}${o.to ? ` <span class="tag">${o.to === 'g' ? 'Privat → GmbH' : 'GmbH → Privat'}</span>${o.taxed ? `<div class="small muted">${eur(-o.amt * (1 - (a.dividendTax || 0) / 100))} nach Steuern</div>` : ''}` : m.hasGmbH ? ` <span class="tag">${o.ent === 'g' ? 'GmbH' : 'Privat'}</span>` : ''}</td><td class="num ${o.to ? '' : cls(o.amt)}">${eur(o.to ? -o.amt : o.amt)}</td><td class="num"><button class="link" data-del="${k}">Löschen</button></td></tr>`).join('')}</table>` : '<p class="small muted">Zum Beispiel ein Autokauf, eine Steuererstattung oder ein neuer Kredit.</p>'; };
   const draw = () => {
+    drawOnce();
     const sim = run(m, a), sv = m.meta.planer ? run(m, { ...defaults(m), ...m.meta.planer }, a.years * 12) : null;
     const pick = r => r[scope], rows = sim.rows, end = pick(rows.at(-1)), st = pick(rows[0]);
     const ids = new Set(ls.filter(x => x.l.kind === 'in').map(x => String(x.l.id))), ends = Object.entries(sim.loans).filter(([id]) => ids.has(id));
@@ -116,7 +117,7 @@ export function planer(view) {
       ${a.cmp.total > 0 ? `<p>${a.cmp.total >= a.cmp.amount ? `Nach der Sonderzahlung bleiben ${eur(a.cmp.total - a.cmp.amount, true)} auf dem Tagesgeld.` : 'So viel Tagesgeld ist nicht da.'}</p>` : ''}
       <p class="small muted">Gleichstand bei dauerhaft ${num2(x.l.rate)} % Tagesgeld, solange der Pauschbetrag reicht, sonst ${num2(x.l.rate / (1 - c.tax / 100))} %. Eine Sonderzahlung bekommst du nicht zurück: Behalte deine Notreserve.</p>`;
   };
-  drawOnce(); draw();
+  draw();
   if (!a.cmp.loan && $('#cl').options.length) { // teuerstes Darlehen vorschlagen
     const best = ls.filter(x => x.l.kind === 'in' && !x.i.fixedPlan && x.l.rate).sort((p, q) => q.l.rate - p.l.rate)[0]; $('#cl').value = best.l.id; drawCmp(); }
 
@@ -127,11 +128,14 @@ export function planer(view) {
   $('#cl').onchange = e => { a.cmp.loan = +e.target.value; drawCmp(); };
   $('#rs').onclick = () => { draft = null; planer(view); toast('Zurückgesetzt'); };
   $('#sv').onclick = async () => { const v = clone(a); draftOf = JSON.stringify(v); await Vt().saveMeta(meta => { meta.planer = v; }); toast('Gespeichert'); };
-  view.onclick = e => { const k = e.target.dataset?.del; if (k != null) { a.once.splice(+k, 1); drawOnce(); draw(); } };
+  view.onclick = e => { const k = e.target.dataset?.del; if (k != null) { a.once.splice(+k, 1); draw(); } };
   $('#ao').onclick = () => {
     const d = modal(`<h2>Einmaliger Betrag</h2><form id="of"><label>Bezeichnung<input name="t" required></label><div class="g2"><label>Monat<input type="month" name="m" value="${ym(addMonths(today(), 1))}" min="${ym(addMonths(today(), 1))}" required></label><label>Betrag<input name="a" inputmode="decimal" required></label>
-      <label>Richtung<select name="s"><option value="-1">Ausgabe</option><option value="1">Einnahme</option></select></label>${m.hasGmbH ? `<label>Bereich<select name="e"><option value="p">Privat</option><option value="g"${scope === 'g' ? ' selected' : ''}>GmbH</option></select></label>` : ''}</div><div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Hinzufügen</button></div></form>`);
-    $('#of', d).onsubmit = ev => { ev.preventDefault(); const f = ev.target, x = Math.abs(parseNum(f.a.value)); if (!x) return toast('Bitte einen Betrag eintragen', 'err'); a.once.push({ ent: f.e?.value || 'p', mon: f.m.value, amt: x * +f.s.value, text: f.t.value.trim() }); a.once.sort((p, q) => p.mon.localeCompare(q.mon)); d.close(); drawOnce(); draw(); };
+      <label>Richtung<select name="s"><option value="-1">Ausgabe</option><option value="1">Einnahme</option>${m.hasGmbH ? '<option value="in">Einlage in die GmbH</option><option value="out">Ausschüttung an dich</option>' : ''}</select></label>${m.hasGmbH ? `<label id="oe">Bereich<select name="e"><option value="p">Privat</option><option value="g"${scope === 'g' ? ' selected' : ''}>GmbH</option></select></label>` : ''}</div><p class="small muted" id="oh"></p><div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Hinzufügen</button></div></form>`);
+    const f0 = $('#of', d); f0.s.onchange = () => { const v = f0.s.value, move = v === 'in' || v === 'out'; if ($('#oe', d)) $('#oe', d).hidden = move;
+      $('#oh', d).textContent = v === 'in' ? 'Das Geld wechselt von Privat zur GmbH. Das Gesamtvermögen bleibt gleich.' : v === 'out' ? 'Das Geld wechselt von der GmbH zu Privat, abzüglich der Steuer auf Ausschüttung aus den Annahmen.' : ''; };
+    f0.onsubmit = ev => { ev.preventDefault(); const f = ev.target, x = Math.abs(parseNum(f.a.value)); if (!x) return toast('Bitte einen Betrag eintragen', 'err'); const base = { mon: f.m.value, text: f.t.value.trim() };
+      a.once.push(f.s.value === 'in' ? { ...base, ent: 'p', to: 'g', amt: -x } : f.s.value === 'out' ? { ...base, ent: 'g', to: 'p', amt: -x, taxed: true } : { ...base, ent: f.e?.value || 'p', amt: x * +f.s.value }); a.once.sort((p, q) => p.mon.localeCompare(q.mon)); d.close(); draw(); };
   };
 }
 

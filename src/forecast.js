@@ -19,7 +19,8 @@ export function stepLoan(l, mon, first = false) {
   return { paid: r2(paid), zins: r2(zins) };
 }
 
-// s: { start:'JJJJ-MM', months, ents:{ p:{money,assets,other,elim,surplus,yield,tax,growth}, g?:{…} }, stake:bool, loans:[…], once:[{ent,mon,amt}], dividend, dividendTax }
+// s: { start:'JJJJ-MM', months, ents:{ p:{money,assets,other,elim,surplus,yield,tax,growth}, g?:{…} }, stake:bool, loans:[…], once:[{ent,mon,amt,to,taxed}], dividend, dividendTax }
+// once mit to = Umbuchung zwischen den Bereichen: amt ist negativ und kommt bei „to“ an, mit taxed abzüglich dividendTax
 // other = Darlehenskonten ohne Rechenweg (bleiben gleich); elim = Beträge, die in „Gesamt“ herausfallen (Verrechnung Privat/GmbH)
 export function simulate(s) {
   const st = {}; for (const [k, e] of Object.entries(s.ents)) st[k] = { money: e.money, assets: e.assets };
@@ -46,7 +47,7 @@ export function simulate(s) {
       x.assets *= Math.pow(1 + (e.growth || 0) / 100, 1 / 12);
       x.money += e.surplus || 0;
     }
-    for (const o of s.once || []) if (o.mon === mon && st[o.ent]) st[o.ent].money += o.amt;
+    for (const o of s.once || []) if (o.mon === mon && st[o.ent] && (!o.to || st[o.to])) { st[o.ent].money += o.amt; if (o.to) st[o.to].money -= o.amt * (1 - (o.taxed ? s.dividendTax || 0 : 0) / 100); }
     for (const l of loans) {
       const { paid, zins } = stepLoan(l, mon, i === 1);
       st[l.ent].money += l.kind === 'out' ? paid : -paid;
