@@ -5,7 +5,7 @@ import { today, ym, r2, txAmount, addMonths } from './model.js';
 import { newId } from './vault.js';
 import { encryptJSON, decryptJSON } from './crypto.js';
 import { loanInfo, genPlan, splitPayment as splitLoan, interestAccOf } from './loans.js';
-import { readStatement, propose, toTx, bankKeys, rematch, ledgerIds, cleanPayee } from './bankimport.js';
+import { readStatement, propose, toTx, bankKeys, rematch, ledgerIds, cleanPayee, statementEnd, balanceCheck } from './bankimport.js';
 import { categorize, readReceipt } from './ai.js';
 import { analyzeFile, findMatch, splitFromItems, itemKey } from './receipts.js';
 import { classifyItems } from './ai.js';
@@ -55,7 +55,18 @@ export function bankImport(view, [accS]) {
       let a = +$('#ia').value, ibanHit = false;
       if (st.iban) { const hit = m.meta.accounts.find(x => x.iban && x.iban.replace(/\s/g, '') === st.iban); if (hit) { a = hit.id; $('#ia').value = a; ibanHit = true; } }
       if (!a) return toast('Bitte Bankkonto wählen', 'err');
-      imp = { acc: a, rows: propose(m, a, st.rows), file: file.name, bank: st.bank, iban: st.iban, ibanHit };
+      if (imp && imp.acc === a && imp.rows.length) { // gleiche Datei (oder neuere) für einen angefangenen Import: Bearbeitung behalten
+        const fresh = propose(m, a, st.rows), pool = new Map();
+        for (const r of fresh) (pool.get(r.key) || pool.set(r.key, []).get(r.key)).push(r);
+        let hit = 0; for (const r of imp.rows) { const f = pool.get(r.key)?.shift(); if (f) { hit++; if (f.bal != null) r.bal = f.bal; } }
+        if (hit >= imp.rows.length * 0.6) {
+          const add = [...pool.values()].flat();
+          imp.rows = [...imp.rows, ...add].map((r, i) => ({ ...r, i })); imp.hdrBal = st.hdrBal ?? imp.hdrBal; imp.stmtBal = null;
+          imp.known = [...new Set([...(imp.known || []), ...ledgerIds(m, a, add)])];
+          drawImport(); saveDraft(); toast(`Datei mit dem angefangenen Import zusammengeführt – deine Bearbeitung bleibt${add.length ? `, ${add.length} neue Umsätze` : ''}.`); e.target.value = ''; return;
+        }
+      }
+      imp = { acc: a, rows: propose(m, a, st.rows), file: file.name, bank: st.bank, iban: st.iban, ibanHit, hdrBal: st.hdrBal };
       imp.known = ledgerIds(m, a, imp.rows);
       drawImport(); saveDraft();
     } catch (err) { toast(err.message, 'err'); }
@@ -64,6 +75,32 @@ export function bankImport(view, [accS]) {
   $('#ia').onchange = () => { if (imp) { imp.acc = +$('#ia').value; imp.ibanHit = imp.ibanHit || false; imp.rows = propose(m, imp.acc, imp.rows); drawImport(); saveDraft(); } };
   if (imp) { imp.known ||= ledgerIds(m, imp.acc, imp.rows); if (rematch(m, imp.acc, imp.rows, imp.known)) saveDraft(); drawImport(); } // z. B. nach neu erfasster Buchung
   else loadDraft().then(d => { if (d && !imp && $('#ir')) { imp = d; $('#ia').value = imp.acc; drawImport(); toast('Angefangener Import wiederhergestellt'); } });
+}
+// Kontostand-Prüfung: stimmt die App nach dem Übernehmen mit der Bank überein?
+function stmtBal() {
+  const se = statementEnd(imp.rows, imp.hdrBal);
+  return imp.stmtBal != null && se ? { d: se.d, bal: imp.stmtBal, src: 'manual' } : se;
+}
+function checkHtml(m) {
+  const se = stmtBal(); if (!se) return '';
+  const c = balanceCheck(m, imp.acc, imp.rows, se);
+  if (!c) return `<section class="card balchk"><h2>Kontostand prüfen</h2><p class="small muted">Die Datei enthält keinen Kontostand. Trag ihn aus der Banking-App ein, dann prüft die App vor dem Übernehmen, ob alles passt.</p>
+    <form id="sbf" class="row wrap"><label>Kontostand laut Bank am ${dDE(se.d)} (nach dem letzten Umsatz)<input name="b" inputmode="decimal" required placeholder="z. B. 964,00"></label><button class="primary">Prüfen</button></form></section>`;
+  const ok = Math.abs(c.diff) < 0.005;
+  const src = c.src === 'csv' ? 'aus der Saldo-Spalte der Datei' : c.src === 'head' ? 'aus dem Kopf der Datei' : 'von dir eingetragen';
+  const row = (l, v, cl = '') => `<tr><td>${l}</td><td class="num ${cl}">${eur(v)}</td></tr>`;
+  const explains = !ok && c.loose.length && Math.abs(c.diff + c.looseSum) < 0.005;
+  return `<section class="card balchk ${ok ? 'ok' : 'bad'}"><div class="row between wrap"><h2>${ok ? '✓ Kontostand stimmt' : 'Kontostand stimmt noch nicht'}</h2><button class="link" type="button" id="sbEdit">Bankstand ändern</button></div>
+    <table class="list">${row(`Laut Bank am ${dDE(c.d)} <span class="small muted">(${src})</span>`, c.bank)}
+      ${row(`In der App am ${dDE(c.d)} nach dem Übernehmen${c.open ? ` <span class="small muted">(inkl. ${c.open} Umsätze ohne Konto: ${eur(c.openSum)})</span>` : ''}`, c.afterAll)}
+      ${row('<b>Differenz</b>', c.diff, ok ? 'pos' : 'neg')}</table>
+    ${ok ? `<p class="small">Nach dem Übernehmen passt das Konto auf den Cent.${c.open ? ' Die Umsätze ohne Konto müssen dafür aber noch gebucht werden.' : ' Beim Übernehmen wird der Abgleich zum ' + dDE(c.d) + ' gespeichert.'}</p>` : `
+      <p class="small">Die App hätte ${c.diff > 0 ? eur(c.diff) + ' zu wenig' : eur(-c.diff) + ' zu viel'} auf dem Konto. Mögliche Gründe:</p>
+      ${c.loose.length ? `<details${explains ? ' open' : ''}><summary>${c.loose.length} Buchungen in der App (${dDE(c.start)}–${dDE(c.d)}), zu denen es keinen Bankumsatz gibt: ${eur(c.looseSum)}${explains ? ' – <b>erklärt genau die Differenz</b>' : ''}</summary>
+        <p class="small muted">Oft Doppelte (von Hand erfasst und zusätzlich importiert) oder Buchungen mit falschem Datum/Konto. Antippen zum Bearbeiten oder Löschen.</p>
+        <table class="list">${c.loose.map(l => `<tr data-etx="${h(l.tx.id)}" class="click"><td>${dDE(l.tx.d)}</td><td>${h(l.tx.t || '')}</td><td class="num ${cls(l.amt)}">${eur(l.amt)}</td></tr>`).join('')}</table></details>` : ''}
+      ${c.skipped.length ? `<p class="small">${c.skipped.length} von dir übersprungene Umsätze (${eur(c.skipped.reduce((s, r) => s + r.amt, 0))}) – sind die wirklich schon gebucht?</p>` : ''}
+      <p class="small muted">Außerdem möglich: Buchungen vor dem ${dDE(c.start)}, die nicht stimmen (letzter Abgleich am Konto prüfen).</p>`}</section>`;
 }
 function drawImport() {
   const m = M(), el = $('#ir'); if (!el) return;
@@ -79,7 +116,7 @@ function drawImport() {
     .map(([k, l, c]) => `<button type="button" data-view="${k}" class="${view === k ? 'on' : ''}">${l} (${c})</button>`).join('');
   const head = `<div class="note"><b>Import auf: ${h(ia?.name || '?')}${m.hasGmbH ? ' · ' + h(m.entName(m.ent(imp.acc))) : ''}</b>
     ${imp.iban && !imp.ibanHit ? ` <span>Die IBAN aus der Datei (${h(imp.iban)}) ist keinem Konto zugeordnet – bitte oben prüfen, ob das richtige Bankkonto gewählt ist.</span> <button type="button" id="saveIban">IBAN bei diesem Konto speichern</button>` : ''}</div>`;
-  el.innerHTML = `${head}<section class="card"><div class="row between wrap"><p><b>${rows.length}</b> Umsätze · ${n('match')} schon gebucht · ${n('new')} neu${open ? ` (<span class="neg">${open} ohne Konto</span>)` : ''} · ${n('skip')} übersprungen${open ? '<br><span class="small muted">Umsätze ohne Konto bleiben offen und können später gebucht werden.</span>' : ''}</p>
+  el.innerHTML = `${head}${checkHtml(m)}<section class="card"><div class="row between wrap"><p><b>${rows.length}</b> Umsätze · ${n('match')} schon gebucht · ${n('new')} neu${open ? ` (<span class="neg">${open} ohne Konto</span>)` : ''} · ${n('skip')} übersprungen${open ? '<br><span class="small muted">Umsätze ohne Konto bleiben offen und können später gebucht werden.</span>' : ''}</p>
     <div class="row"><button id="drop">Import verwerfen</button><button id="rm" title="Nach dem Erfassen von Belegen erneut nach passenden Buchungen suchen">Abgleich aktualisieren</button>${m.meta.settings.aiKey && open ? '<button id="ai">Offene per KI kontieren</button>' : ''}<button class="primary" id="go">Übernehmen</button></div></div>
   <div class="seg impf">${chips}</div>
   <table class="tx stack imp"><thead><tr><th>Datum</th><th>Umsatz</th><th class="num">Betrag</th><th>Aktion</th><th>Konto / Text</th></tr></thead><tbody>${rows.filter(vis).map(r => `
@@ -107,7 +144,10 @@ function drawImport() {
     if (d.act || d.con || d.txt || d.rule) saveDraft();
   };
   $('#rm').onclick = () => { const n = rematch(m, imp.acc, rows, imp.known); saveDraft(); drawImport(); toast(n ? n + ' Umsätze jetzt zugeordnet' : 'Keine weiteren Treffer'); };
+  $('#sbf')?.addEventListener('submit', e => { e.preventDefault(); const v = parseNum(e.target.b.value); if (isNaN(v)) return toast('Betrag nicht lesbar', 'err'); imp.stmtBal = v; saveDraft(); drawImport(); });
   el.onclick = e => {
+    if (e.target.closest('#sbEdit')) { const v = prompt('Kontostand laut Bank (nach dem letzten Umsatz der Datei):', num2(stmtBal()?.bal ?? 0)); if (v != null) { const x = parseNum(v); if (!isNaN(x)) { imp.stmtBal = x; saveDraft(); drawImport(); } } return; }
+    const et = e.target.closest('[data-etx]'); if (et) { const t = Vt().tx.get(et.dataset.etx); if (t) editTx(t); return; }
     const vb = e.target.closest?.('[data-view]'); if (vb) { imp.view = vb.dataset.view; saveDraft(); drawImport(); return; }
     // Buchung zu diesem Umsatz selbst erfassen (Datum = Rechnungsdatum, Beleg anhängen); danach wird automatisch abgeglichen
     const k = e.target.dataset?.book; if (k == null) return;
@@ -136,7 +176,9 @@ function drawImport() {
     for (const r of rows.filter(r => r.action === 'match')) for (const mt of r.matches || [r.match]) { const t = byTx.get(mt.id) || structuredClone(mt); for (const l of [...t.f, ...t.o]) if (l[0] === imp.acc) l[2] = 'R'; const k = [...new Set([...bankKeys(t), r.key])]; t.bank = k.length === 1 ? k[0] : k; byTx.set(t.id, t); }
     ups.push(...byTx.values());
     for (const r of neu) ups.push(toTx(m, imp.acc, r));
+    const chk = balanceCheck(m, imp.acc, rows, stmtBal()); // vor dem Speichern berechnen (Stand der Zeilen)
     await Vt().saveTx(ups);
+    if (chk && Math.abs(chk.diff) < 0.005 && !rest.length) await Vt().saveMeta(meta => { meta.recon.push({ id: newId('r'), acc: imp.acc, d: chk.d, balance: chk.bank, done: true }); });
     const newRules = neu.filter(r => r.rule).map(r => ({ id: newId('rule'), q: (r.payee || r.purpose).slice(0, 40), acc: r.contra, text: r.text, sign: Math.sign(r.amt) }));
     if (newRules.length) await Vt().saveMeta(meta => { meta.rules = [...(meta.rules || []), ...newRules]; });
     const mi = await matchInbox();

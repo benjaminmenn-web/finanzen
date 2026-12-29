@@ -28,7 +28,8 @@ const COLS = {
   type: /^(buchungstext|umsatzart|vorgang|transaktionstyp)$/i,
   amount: /^(betrag|betrag \(€\)|betrag \(eur\)|umsatz|amount)$/i,
   credit: /^(haben|eingang|gutschrift)$/i,
-  debit: /^(soll|ausgang|belastung)$/i
+  debit: /^(soll|ausgang|belastung)$/i,
+  bal: /^(saldo|saldo nach buchung|kontostand|kontostand nach buchung|saldo \(eur\))$/i
 };
 export function parseAmount(s) {
   if (s == null || s === '') return 0;
@@ -51,6 +52,7 @@ export function readStatement(text) {
   for (let i = 0; i < Math.min(rows.length, 40); i++) {
     const m = {}; rows[i].forEach((c, j) => { for (const [k, re] of Object.entries(COLS)) if (m[k] == null && re.test(c.replace(/"/g, ''))) m[k] = j; });
     if (m.date != null && (m.amount != null || m.credit != null)) { h = i; map = m; break; }
+    if (m.date == null) delete m.bal;
   }
   if (h < 0) throw new Error('Spalten nicht erkannt. Benötigt werden mindestens Datum und Betrag.');
   const isIban = v => /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test((v || '').replace(/[\s"]/g, ''));
@@ -64,9 +66,12 @@ export function readStatement(text) {
     const d = parseDate(r[map.date] || ''); if (!d) continue;
     let amt = map.amount != null ? parseAmount(r[map.amount]) : parseAmount(r[map.credit]) - Math.abs(parseAmount(r[map.debit]));
     if (!amt) continue;
-    out.push({ d, payee: r[map.payee] || '', purpose: r[map.purpose] || '', type: r[map.type] || '', amt: r2(amt) });
+    const bal = map.bal != null && String(r[map.bal] ?? '').trim() !== '' ? r2(parseAmount(r[map.bal])) : null;
+    out.push({ d, payee: r[map.payee] || '', purpose: r[map.purpose] || '', type: r[map.type] || '', amt: r2(amt), ...(bal != null ? { bal } : {}) });
   }
-  return { bank, iban, rows: out };
+  // ING u. a.: aktueller Kontostand steht oben im Kopf („Saldo;7.291,35;EUR“)
+  let hdrBal = null; for (const r of rows.slice(0, h)) if (/^(saldo|kontostand|aktueller kontostand)$/i.test((r[0] || '').replace(/[":]/g, '').trim()) && r[1]) hdrBal = r2(parseAmount(r[1]));
+  return { bank, iban, rows: out, hdrBal };
 }
 
 export function refFromType(type, amt) {
@@ -191,4 +196,27 @@ export function toTx(model, accId, p) {
   if (p.split) { contra = p.split.map(([a, share]) => [a, r2(amt * share), '']); const diff = r2(amt - contra.reduce((s, l) => s + l[1], 0)); contra[0][1] = r2(contra[0][1] + diff); }
   const own = [[accId, amt, 'R']];
   return { id: newId('t'), d: p.d, t: p.text, r: p.ref, f: p.amt < 0 ? own : contra, o: p.amt < 0 ? contra : own, bank: p.key, n: [p.payee, p.purpose].filter(Boolean).join(' · ').slice(0, 300) };
+}
+
+// Kontostand laut Bank nach dem letzten Umsatz der Datei: aus der Saldo-Spalte (letzte Buchung am letzten Tag), sonst aus dem Dateikopf
+export function statementEnd(rows, hdrBal = null) {
+  if (!rows.length) return null;
+  const D = rows.reduce((a, r) => r.d > a ? r.d : a, rows[0].d), last = rows.filter(r => r.d === D && r.bal != null);
+  if (last.length) { // die letzte Zeile des Tages: deren Saldo ist nicht Ausgangspunkt einer anderen Zeile
+    const end = last.find(c => !last.some(x => x !== c && r2(x.bal - x.amt) === c.bal)) || last[0];
+    return { d: D, bal: end.bal, src: 'csv' };
+  }
+  return hdrBal != null ? { d: D, bal: hdrBal, src: 'head' } : { d: D, bal: null };
+}
+// Was nach dem Übernehmen in der App steht, verglichen mit der Bank – und was eine Differenz erklären könnte
+export function balanceCheck(model, accId, rows, stmtBal) {
+  if (!rows.length || stmtBal?.bal == null) return null;
+  const D = stmtBal.d, start = rows.reduce((a, r) => r.d < a ? r.d : a, D);
+  const sum = xs => r2(xs.reduce((s, r) => s + r.amt, 0));
+  const ready = rows.filter(r => r.action === 'new' && r.contra), open = rows.filter(r => r.action === 'new' && !r.contra);
+  const skipped = rows.filter(r => r.action === 'skip' && r.why !== 'bereits importiert');
+  const nowBal = model.balance(accId, D), after = r2(nowBal + sum(ready)), afterAll = r2(after + sum(open));
+  const used = new Set(rows.filter(r => r.action === 'match').flatMap(r => (r.matches || [r.match]).map(t => t?.id)));
+  const loose = model.ledgerRaw(accId).filter(l => l.tx.d >= start && l.tx.d <= D && !bankKeys(l.tx).length && !used.has(l.tx.id)).map(l => ({ tx: l.tx, amt: l.amt }));
+  return { d: D, start, bank: stmtBal.bal, src: stmtBal.src, nowBal, after, afterAll, diff: r2(stmtBal.bal - afterAll), open: open.length, openSum: sum(open), skipped, loose, looseSum: sum(loose) };
 }
