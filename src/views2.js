@@ -81,6 +81,21 @@ function stmtBal() {
   const se = statementEnd(imp.rows, imp.hdrBal);
   return imp.stmtBal != null && se ? { d: se.d, bal: imp.stmtBal, src: 'manual' } : se;
 }
+function looseHint(l) {
+  if (l.kind === 'dup' && l.with) {
+    const t = l.twin[0];
+    return `Zusammen mit „${h(l.with.t || '')}“ (${dDE(l.with.d)}) doppelt zu ${dDE(t.d)} „${h(t.t || '')}“ (mit Bank verknüpft). `
+      + (l.richer && l.row ? `Diese beiden sind genauer aufgeteilt → <button type="button" class="link" data-swap2="${l.row.i}" data-from="${h(t.id)}" data-to="${h(l.tx.id)},${h(l.with.id)}">die beiden verknüpfen</button> und dann „${h(t.t || '')}“ löschen.` : `→ <b>diese beiden löschen</b> oder „${h(t.t || '')}“ löschen und die beiden stattdessen abhaken.`);
+  }
+  if (l.kind === 'dup') {
+    const tw = l.twin.map(t => `${dDE(t.d)} „${h(t.t || '')}“`).join(' + ');
+    return l.richer && l.row
+      ? `Doppelt zu ${tw} (mit Bank verknüpft). Diese hier hat mehr Details (Beleg/Aufteilung) → <button type="button" class="link" data-swap="${l.row.i}" data-from="${h(l.twin[0].id)}" data-to="${h(l.tx.id)}">diese stattdessen verknüpfen</button> und dann die andere löschen.`
+      : `<b>Doppelt</b> zu ${tw}, die schon mit der Bank verknüpft ${l.twin.length > 1 ? 'sind' : 'ist'} → <b>diese hier löschen</b>.${l.richer ? ' Achtung: diese hat einen Beleg oder eine Aufteilung – vorher übertragen.' : ''}`;
+  }
+  if (l.kind === 'row') return `<b>Nicht löschen:</b> passt zum Bankumsatz ${dDE(l.row.d)} ${h(l.row.payee)}, der gerade neu gebucht würde → <button type="button" class="link" data-tick="${l.row.i}" data-tx="${h(l.tx.id)}">stattdessen diese Buchung abhaken</button>`;
+  return 'Kein Gegenstück bei der Bank: falsches Datum, Betrag oder Konto? (z. B. Barzahlung, die aufs Bargeldkonto gehört)';
+}
 function checkHtml(m) {
   const se = stmtBal(); if (!se) return '';
   const c = balanceCheck(m, imp.acc, imp.rows, se);
@@ -97,8 +112,9 @@ function checkHtml(m) {
     ${ok ? `<p class="small">Nach dem Übernehmen passt das Konto auf den Cent.${c.open ? ' Die Umsätze ohne Konto müssen dafür aber noch gebucht werden.' : ' Beim Übernehmen wird der Abgleich zum ' + dDE(c.d) + ' gespeichert.'}</p>` : `
       <p class="small">Die App hätte ${c.diff > 0 ? eur(c.diff) + ' zu wenig' : eur(-c.diff) + ' zu viel'} auf dem Konto. Mögliche Gründe:</p>
       ${c.loose.length ? `<details${explains ? ' open' : ''}><summary>${c.loose.length} Buchungen in der App (${dDE(c.start)}–${dDE(c.d)}), zu denen es keinen Bankumsatz gibt: ${eur(c.looseSum)}${explains ? ' – <b>erklärt genau die Differenz</b>' : ''}</summary>
-        <p class="small muted">Oft Doppelte (von Hand erfasst und zusätzlich importiert) oder Buchungen mit falschem Datum/Konto. Antippen zum Bearbeiten oder Löschen.</p>
-        <table class="list">${c.loose.map(l => `<tr data-etx="${h(l.tx.id)}" class="click"><td>${dDE(l.tx.d)}</td><td>${h(l.tx.t || '')}</td><td class="num ${cls(l.amt)}">${eur(l.amt)}</td></tr>`).join('')}</table></details>` : ''}
+        <p class="small muted">Angezeigt wird immer die Buchung, die mit <b>keiner</b> Bankzeile verknüpft ist. Darunter steht, was die App dazu gefunden hat. Antippen öffnet die Buchung zum Bearbeiten oder Löschen.</p>
+        <table class="list loose">${c.loose.map(l => `<tr data-etx="${h(l.tx.id)}" class="click"><td>${dDE(l.tx.d)}</td><td>${h(l.tx.t || '')} <span class="small muted">${h(l.tx.f.concat(l.tx.o).filter(x => x[0] !== imp.acc).map(x => m.accName(x[0])).join(', '))}</span>
+          <div class="small lhint ${l.kind}">${looseHint(l)}</div></td><td class="num ${cls(l.amt)}">${eur(l.amt)}</td></tr>`).join('')}</table></details>` : ''}
       ${c.skipped.length ? `<p class="small">${c.skipped.length} von dir übersprungene Umsätze (${eur(c.skipped.reduce((s, r) => s + r.amt, 0))}) – sind die wirklich schon gebucht?</p>` : ''}
       <p class="small muted">Außerdem möglich: Buchungen vor dem ${dDE(c.start)}, die nicht stimmen (letzter Abgleich am Konto prüfen).</p>`}</section>`;
 }
@@ -147,6 +163,12 @@ function drawImport() {
   $('#sbf')?.addEventListener('submit', e => { e.preventDefault(); const v = parseNum(e.target.b.value); if (isNaN(v)) return toast('Betrag nicht lesbar', 'err'); imp.stmtBal = v; saveDraft(); drawImport(); });
   el.onclick = e => {
     if (e.target.closest('#sbEdit')) { const v = prompt('Kontostand laut Bank (nach dem letzten Umsatz der Datei):', num2(stmtBal()?.bal ?? 0)); if (v != null) { const x = parseNum(v); if (!isNaN(x)) { imp.stmtBal = x; saveDraft(); drawImport(); } } return; }
+    const tk = e.target.closest('[data-tick]');
+    if (tk) { const r = imp.rows[+tk.dataset.tick], t = Vt().tx.get(tk.dataset.tx); if (r && t) { Object.assign(r, { action: 'match', match: structuredClone(t), matches: null, why: 'von dir zugeordnet' }); saveDraft(); drawImport(); } return; }
+    const sw = e.target.closest('[data-swap]');
+    if (sw) { const r = imp.rows[+sw.dataset.swap], t = Vt().tx.get(sw.dataset.to); if (r && t) { if (r.matches) r.matches = r.matches.map(x => x.id === sw.dataset.from ? structuredClone(t) : x); else r.match = structuredClone(t); saveDraft(); drawImport(); toast('Verknüpfung getauscht – jetzt die andere Buchung löschen.'); } return; }
+    const s2 = e.target.closest('[data-swap2]');
+    if (s2) { const r = imp.rows[+s2.dataset.swap2], ts = s2.dataset.to.split(',').map(id => Vt().tx.get(id)).filter(Boolean); if (r && ts.length === 2) { Object.assign(r, { match: structuredClone(ts[0]), matches: ts.map(t => structuredClone(t)), why: 'von dir zugeordnet' }); saveDraft(); drawImport(); toast('Verknüpfung getauscht – jetzt die andere Buchung löschen.'); } return; }
     const et = e.target.closest('[data-etx]'); if (et) { const t = Vt().tx.get(et.dataset.etx); if (t) editTx(t); return; }
     const vb = e.target.closest?.('[data-view]'); if (vb) { imp.view = vb.dataset.view; saveDraft(); drawImport(); return; }
     // Buchung zu diesem Umsatz selbst erfassen (Datum = Rechnungsdatum, Beleg anhängen); danach wird automatisch abgeglichen

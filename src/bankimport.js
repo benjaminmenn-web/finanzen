@@ -217,6 +217,27 @@ export function balanceCheck(model, accId, rows, stmtBal) {
   const skipped = rows.filter(r => r.action === 'skip' && r.why !== 'bereits importiert');
   const nowBal = model.balance(accId, D), after = r2(nowBal + sum(ready)), afterAll = r2(after + sum(open));
   const used = new Set(rows.filter(r => r.action === 'match').flatMap(r => (r.matches || [r.match]).map(t => t?.id)));
-  const loose = model.ledgerRaw(accId).filter(l => l.tx.d >= start && l.tx.d <= D && !bankKeys(l.tx).length && !used.has(l.tx.id)).map(l => ({ tx: l.tx, amt: l.amt }));
+  const led = model.ledgerRaw(accId), dd = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+  const linked = l => bankKeys(l.tx).length || used.has(l.tx.id);
+  const rowOf = id => rows.find(r => r.action === 'match' && (r.matches || [r.match]).some(t => t?.id === id));
+  const rich = t => (t.docs?.length ? 1 : 0) + ([...t.f, ...t.o].length > 2 ? 1 : 0) + ((t.items || []).length ? 1 : 0);
+  const looseL = led.filter(l => l.tx.d >= start && l.tx.d <= D && !linked(l));
+  const loose = looseL.map(l => {
+    const x = { tx: l.tx, amt: l.amt };
+    // 1) gleiche Buchung gibt es schon – und die ist mit der Bank verknüpft → diese hier ist doppelt
+    const near = led.filter(o => o.tx.id !== l.tx.id && linked(o) && dd(o.tx.d, l.tx.d) <= 5);
+    let twin = near.filter(o => o.amt === l.amt).map(o => [o]);
+    if (!twin.length) for (let i = 0; i < near.length && !twin.length; i++) for (let j = i + 1; j < near.length; j++) // oder zwei verknüpfte Buchungen ergeben zusammen den Betrag
+      if (near[i].tx.d === near[j].tx.d && r2(near[i].amt + near[j].amt) === l.amt) { twin = [[near[i], near[j]]]; break; }
+    if (!twin.length) for (const o of looseL) { // zusammen mit einer zweiten offenen Buchung ergibt sie eine verknüpfte (z. B. Bargeld 50 + Einkauf 12,67 = Kartenumsatz 62,67)
+      if (o === l || o.tx.d !== l.tx.d) continue;
+      const t = near.find(n => n.amt === r2(l.amt + o.amt)); if (t) { Object.assign(x, { kind: 'dup', twin: [t.tx], with: o.tx, row: rowOf(t.tx.id), richer: true }); return x; }
+    }
+    if (twin.length) { const tw = twin[0]; Object.assign(x, { kind: 'dup', twin: tw.map(o => o.tx), row: tw.length === 1 ? rowOf(tw[0].tx.id) : null, richer: rich(l.tx) > Math.max(...tw.map(o => rich(o.tx))) }); return x; }
+    // 2) ein Bankumsatz mit gleichem Betrag würde gerade neu gebucht → lieber diese Buchung abhaken statt neu buchen
+    const r = rows.find(z => z.action === 'new' && z.amt === l.amt && dd(z.d, l.tx.d) <= 7);
+    if (r) return Object.assign(x, { kind: 'row', row: r });
+    return Object.assign(x, { kind: 'none' });
+  });
   return { d: D, start, bank: stmtBal.bal, src: stmtBal.src, nowBal, after, afterAll, diff: r2(stmtBal.bal - afterAll), open: open.length, openSum: sum(open), skipped, loose, looseSum: sum(loose) };
 }
