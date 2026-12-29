@@ -82,6 +82,8 @@ function stmtBal() {
   return imp.stmtBal != null && se ? { d: se.d, bal: imp.stmtBal, src: 'manual' } : se;
 }
 function looseHint(l) {
+  if (l.kind === 'dup' && l.part) { const t = l.twin[0];
+    return `<b>Doppelt:</b> steckt schon in „${h(t.t || '')}“ vom ${dDE(t.d)} (Aufteilung: ${h(M().accName(l.part.acc))} ${eur(l.part.amt)}), die mit der Bank verknüpft ist → <b>diese hier löschen</b>.`; }
   if (l.kind === 'dup' && l.with) {
     const t = l.twin[0];
     return `Zusammen mit „${h(l.with.t || '')}“ (${dDE(l.with.d)}) doppelt zu ${dDE(t.d)} „${h(t.t || '')}“ (mit Bank verknüpft). `
@@ -93,6 +95,8 @@ function looseHint(l) {
       ? `Doppelt zu ${tw} (mit Bank verknüpft). Diese hier hat mehr Details (Beleg/Aufteilung) → <button type="button" class="link" data-swap="${l.row.i}" data-from="${h(l.twin[0].id)}" data-to="${h(l.tx.id)}">diese stattdessen verknüpfen</button> und dann die andere löschen.`
       : `<b>Doppelt</b> zu ${tw}, die schon mit der Bank verknüpft ${l.twin.length > 1 ? 'sind' : 'ist'} → <b>diese hier löschen</b>.${l.richer ? ' Achtung: diese hat einen Beleg oder eine Aufteilung – vorher übertragen.' : ''}`;
   }
+  if (l.kind === 'row' && l.txs) return `<b>Nicht löschen:</b> zusammen mit ${l.txs.length - 1} weiteren Buchung${l.txs.length > 2 ? 'en' : ''} (${l.txs.map(t => eur(Math.abs(t.f.concat(t.o).filter(z => z[0] === imp.acc).reduce((s, z) => s + z[1], 0)))).join(' + ')}) genau der Bankumsatz ${dDE(l.row.d)} ${h(l.row.payee)} über ${eur(l.row.amt)}, der gerade neu gebucht würde → <button type="button" class="link" data-tickg="${l.row.i}" data-txs="${l.txs.map(t => h(t.id)).join(',')}">stattdessen diese ${l.txs.length} Buchungen abhaken</button>`;
+  if (l.kind === 'pend') return 'Noch nicht bei der Bank: Kartenzahlungen kommen oft erst ein paar Tage später an. Kommt wahrscheinlich mit dem nächsten Kontoauszug – <b>nichts tun</b>.';
   if (l.kind === 'row') return `<b>Nicht löschen:</b> passt zum Bankumsatz ${dDE(l.row.d)} ${h(l.row.payee)}, der gerade neu gebucht würde → <button type="button" class="link" data-tick="${l.row.i}" data-tx="${h(l.tx.id)}">stattdessen diese Buchung abhaken</button>`;
   return 'Kein Gegenstück bei der Bank: falsches Datum, Betrag oder Konto? (z. B. Barzahlung, die aufs Bargeldkonto gehört)';
 }
@@ -101,7 +105,7 @@ function checkHtml(m) {
   const c = balanceCheck(m, imp.acc, imp.rows, se);
   if (!c) return `<section class="card balchk"><h2>Kontostand prüfen</h2><p class="small muted">Die Datei enthält keinen Kontostand. Trag ihn aus der Banking-App ein, dann prüft die App vor dem Übernehmen, ob alles passt.</p>
     <form id="sbf" class="row wrap"><label>Kontostand laut Bank am ${dDE(se.d)} (nach dem letzten Umsatz)<input name="b" inputmode="decimal" required placeholder="z. B. 964,00"></label><button class="primary">Prüfen</button></form></section>`;
-  const ok = Math.abs(c.diff) < 0.005;
+  const ok = Math.abs(c.diff) < 0.005 || c.okPend;
   const src = c.src === 'csv' ? 'aus der Saldo-Spalte der Datei' : c.src === 'head' ? 'aus dem Kopf der Datei' : 'von dir eingetragen';
   const row = (l, v, cl = '') => `<tr><td>${l}</td><td class="num ${cl}">${eur(v)}</td></tr>`;
   const explains = !ok && c.loose.length && Math.abs(c.diff + c.looseSum) < 0.005;
@@ -109,7 +113,8 @@ function checkHtml(m) {
     <table class="list">${row(`Laut Bank am ${dDE(c.d)} <span class="small muted">(${src})</span>`, c.bank)}
       ${row(`In der App am ${dDE(c.d)} nach dem Übernehmen${c.open ? ` <span class="small muted">(inkl. ${c.open} Umsätze ohne Konto: ${eur(c.openSum)})</span>` : ''}`, c.afterAll)}
       ${row('<b>Differenz</b>', c.diff, ok ? 'pos' : 'neg')}</table>
-    ${ok ? `<p class="small">Nach dem Übernehmen passt das Konto auf den Cent.${c.open ? ' Die Umsätze ohne Konto müssen dafür aber noch gebucht werden.' : ' Beim Übernehmen wird der Abgleich zum ' + dDE(c.d) + ' gespeichert.'}</p>` : `
+    ${c.okPend ? `<p class="small">Die Differenz von ${eur(c.diff)} sind genau ${c.pend} Kartenzahlung${c.pend > 1 ? 'en' : ''} aus den letzten Tagen, die bei der Bank noch nicht angekommen ${c.pend > 1 ? 'sind' : 'ist'} (unten aufgelistet). Das ist in Ordnung – ${c.pend > 1 ? 'sie werden' : 'sie wird'} beim nächsten Import abgehakt.${c.open ? '' : ' Beim Übernehmen wird der Abgleich zum ' + dDE(c.d) + ' gespeichert.'}</p>
+      <details><summary>Noch nicht bei der Bank (${eur(c.pendSum)})</summary><table class="list loose">${c.loose.filter(l => l.kind === 'pend').map(l => `<tr data-etx="${h(l.tx.id)}" class="click"><td>${dDE(l.tx.d)}</td><td>${h(l.tx.t || '')}</td><td class="num ${cls(l.amt)}">${eur(l.amt)}</td></tr>`).join('')}</table></details>` : ok ? `<p class="small">Nach dem Übernehmen passt das Konto auf den Cent.${c.open ? ' Die Umsätze ohne Konto müssen dafür aber noch gebucht werden.' : ' Beim Übernehmen wird der Abgleich zum ' + dDE(c.d) + ' gespeichert.'}</p>` : `
       <p class="small">Die App hätte ${c.diff > 0 ? eur(c.diff) + ' zu wenig' : eur(-c.diff) + ' zu viel'} auf dem Konto. Mögliche Gründe:</p>
       ${c.loose.length ? `<details${explains ? ' open' : ''}><summary>${c.loose.length} Buchungen in der App (${dDE(c.start)}–${dDE(c.d)}), zu denen es keinen Bankumsatz gibt: ${eur(c.looseSum)}${explains ? ' – <b>erklärt genau die Differenz</b>' : ''}</summary>
         <p class="small muted">Angezeigt wird immer die Buchung, die mit <b>keiner</b> Bankzeile verknüpft ist. Darunter steht, was die App dazu gefunden hat. Antippen öffnet die Buchung zum Bearbeiten oder Löschen.</p>
@@ -165,6 +170,8 @@ function drawImport() {
     if (e.target.closest('#sbEdit')) { const v = prompt('Kontostand laut Bank (nach dem letzten Umsatz der Datei):', num2(stmtBal()?.bal ?? 0)); if (v != null) { const x = parseNum(v); if (!isNaN(x)) { imp.stmtBal = x; saveDraft(); drawImport(); } } return; }
     const tk = e.target.closest('[data-tick]');
     if (tk) { const r = imp.rows[+tk.dataset.tick], t = Vt().tx.get(tk.dataset.tx); if (r && t) { Object.assign(r, { action: 'match', match: structuredClone(t), matches: null, why: 'von dir zugeordnet' }); saveDraft(); drawImport(); } return; }
+    const tg = e.target.closest('[data-tickg]');
+    if (tg) { const r = imp.rows[+tg.dataset.tickg], ts = tg.dataset.txs.split(',').map(id => Vt().tx.get(id)).filter(Boolean); if (r && ts.length > 1) { Object.assign(r, { action: 'match', match: structuredClone(ts[0]), matches: ts.map(t => structuredClone(t)), contra: null, why: 'von dir zugeordnet' }); saveDraft(); drawImport(); } return; }
     const sw = e.target.closest('[data-swap]');
     if (sw) { const r = imp.rows[+sw.dataset.swap], t = Vt().tx.get(sw.dataset.to); if (r && t) { if (r.matches) r.matches = r.matches.map(x => x.id === sw.dataset.from ? structuredClone(t) : x); else r.match = structuredClone(t); saveDraft(); drawImport(); toast('Verknüpfung getauscht – jetzt die andere Buchung löschen.'); } return; }
     const s2 = e.target.closest('[data-swap2]');
@@ -200,7 +207,7 @@ function drawImport() {
     for (const r of neu) ups.push(toTx(m, imp.acc, r));
     const chk = balanceCheck(m, imp.acc, rows, stmtBal()); // vor dem Speichern berechnen (Stand der Zeilen)
     await Vt().saveTx(ups);
-    if (chk && Math.abs(chk.diff) < 0.005 && !rest.length) await Vt().saveMeta(meta => { meta.recon.push({ id: newId('r'), acc: imp.acc, d: chk.d, balance: chk.bank, done: true }); });
+    if (chk && (Math.abs(chk.diff) < 0.005 || chk.okPend) && !rest.length) await Vt().saveMeta(meta => { meta.recon.push({ id: newId('r'), acc: imp.acc, d: chk.d, balance: chk.bank, done: true }); });
     const newRules = neu.filter(r => r.rule).map(r => ({ id: newId('rule'), q: (r.payee || r.purpose).slice(0, 40), acc: r.contra, text: r.text, sign: Math.sign(r.amt) }));
     if (newRules.length) await Vt().saveMeta(meta => { meta.rules = [...(meta.rules || []), ...newRules]; });
     const mi = await matchInbox();
