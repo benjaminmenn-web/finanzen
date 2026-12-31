@@ -472,7 +472,7 @@ function roomsWizard() {
   const have = roomNames();
   const d = modal(`<form data-raw id="hhf"><h2>${L('Räume hinzufügen', 'Add rooms')}</h2>
     <p class="muted">${L('Ein Raum pro Zeile. Die App legt typische Aufgaben je Raum an – danach könnt ihr alles anpassen oder löschen.', 'One room per line. The app adds typical jobs for each room – you can change or delete anything afterwards.')}</p>
-    <label>${L('Räume', 'Rooms')}<textarea name="rooms" rows="8" placeholder="${h(L('Küche\nBad oben\nGäste-WC\nKinderzimmer Aubin', 'Kitchen\nMain bathroom\nDownstairs WC\nAubin’s room'))}"></textarea></label>
+    <label>${L('Räume', 'Rooms')}<textarea name="rooms" rows="8" placeholder="${h(L('Küche\nBad oben\nGäste-WC\nKinderzimmer', 'Kitchen\nMain bathroom\nDownstairs WC\nKids’ room'))}"></textarea></label>
     <ul class="small hh-prev"></ul>
     ${have.length ? `<p class="small muted">${L('Schon vorhanden: ', 'Already set up: ')}${have.map(h).join(', ')}</p>` : ''}
     <div class="row"><button class="primary" type="submit">${L('Hinzufügen', 'Add')}</button><button type="button" data-close>${L('Abbrechen', 'Cancel')}</button></div></form>`, { wide: true });

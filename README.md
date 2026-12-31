@@ -29,6 +29,12 @@ Nach dem Entsperren erscheint eine Startseite mit **Finanzen** und **Haushalt**.
 - Ein gemeinsamer Zugang: jedes Handy merkt sich, wer es benutzt
 - Daten liegen verschlüsselt im Tresor-Dokument `home` (`src/haushalt.js`)
 
+## Ziele
+
+- **5-Punkte-Plan**, **Ziele** (Quartal, Jahr, 3 Jahre), **Monatsplan** und **Checkliste** mit Punktestand, je Person umschaltbar
+- **Familie**: Entwicklungspläne und Projekte mit offen / angefangen / erledigt
+- Inhalte kommen über eine Importdatei oder werden in der App eingetragen, liegen verschlüsselt im Tresor-Dokument `goals` (`src/ziele.js`) und stehen nie im Code
+
 ## Sicherheit
 
 | Was | Wie |

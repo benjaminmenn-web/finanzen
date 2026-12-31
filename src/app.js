@@ -15,6 +15,7 @@ import { takeSharedFiles } from './receipts.js';
 import { startI18n, lang, setLang } from './i18n.js';
 import * as HH from './haushalt.js';
 import * as BS from './besuch.js';
+import * as ZI from './ziele.js';
 const L = (de, en) => lang() === 'en' ? en : de;
 
 export const app = { store: null, vault: null, model: null, user: null, backupNeedsClick: false };
@@ -210,7 +211,8 @@ async function openVault(dek) {
   app.bio = await BIO.get(app.user.id).catch(() => null);
   autoRelock();
   if (app.vault.empty) return V3.onboarding();
-  await HH.loadWho().catch(() => {});
+  const hw = await HH.loadWho().catch(() => null);
+  await ZI.loadWho(hw).catch(() => {});
   shell();
   startSync(); autoBackup(); sharedReceipts();
 }
@@ -255,6 +257,16 @@ function frame(sec) {
     $('#addBtn').onclick = $('#fab').onclick = () => BS.visitForm();
     bindFoot(); return;
   }
+  if (sec === 'goals') {
+    const nav = ZI.NAV.map(([k, de, en]) => `<a href="#ziele/${k}" data-k="${k}">${L(de, en)}</a>`);
+    const tab = ZI.NAV.map(([k, de, en, , sde, sen]) => `<a href="#ziele/${k}" data-k="${k}">${L(sde || de, sen || en)}</a>`);
+    root().innerHTML = `<div class="layout">
+      <nav class="side" data-raw><a class="small" href="#apps">‹ ${L('Alle Bereiche', 'All areas')}</a><a class="brand" href="#ziele">${L('Ziele', 'Goals')}</a>${nav.join('')}${foot()}</nav>
+      <div class="mainwrap"><div id="scopebar"></div><main id="view" tabindex="-1"></main></div>
+      <nav class="tabbar" data-raw>${tab.join('')}</nav>
+    </div>`;
+    bindFoot(); return;
+  }
   root().innerHTML = `<div class="layout">
     <nav class="side"><a class="small" href="#apps" data-raw>‹ ${L('Alle Bereiche', 'All areas')}</a><a class="brand" href="#start">Finanzen</a>${NAV.map(([k, l]) => `<a href="#${k}" data-k="${k}">${l}</a>`).join('')}
       <button class="primary add" id="addBtn">+ Buchung</button>${foot()}</nav>
@@ -274,6 +286,7 @@ function hub(view) {
       <a class="tile fin" href="#start"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="12" width="36" height="26" rx="5"/><path d="M6 20h36M14 30h8"/></svg><b>${L('Finanzen', 'Finances')}</b><span>${L('Konten, Buchungen, Budgets, Darlehen', 'Accounts, transactions, budgets, loans')}</span></a>
       <a class="tile home" href="#haushalt"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 22L24 9l16 13v17H8z"/><path d="M19 39V28h10v11"/></svg><b>${L('Haushalt', 'Household')}</b><span>${h(HH.summary())}</span></a>
       <a class="tile guests" href="#besuch"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 26h28a14 14 0 0 1-28 0z"/><path d="M6 26h36M24 12v4M17 14l2 3M31 14l-2 3"/></svg><b>${L('Besuch', 'Entertaining')}</b><span>${h(BS.summary())}</span></a>
+      <a class="tile goals" href="#ziele"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><circle cx="24" cy="24" r="8"/><path d="M24 24L38 10"/></svg><b>${L('Ziele', 'Goals')}</b><span>${h(ZI.summary())}</span></a>
     </div>
     <p class="small"><a href="#" id="hubBio" hidden>${L('Mit Fingerabdruck / Face ID schützen', 'Protect with fingerprint / Face ID')}</a><span id="hubBioSep" hidden> · </span><a href="#" id="hubLock">${L('Sperren', 'Lock')}</a></p></div>`;
   if (!app.bio) BIO.available().then(ok => { if (ok && $('#hubBio')) { $('#hubBio').hidden = $('#hubBioSep').hidden = false; } });
@@ -293,7 +306,7 @@ function scopeBar() {
 }
 export function route(keepScroll) {
   const [k, ...rest] = (location.hash.slice(1) || 'apps').split('/');
-  const sec = k === 'apps' ? 'hub' : k === 'haushalt' ? 'home' : k === 'besuch' ? 'guests' : 'fin';
+  const sec = k === 'apps' ? 'hub' : k === 'haushalt' ? 'home' : k === 'besuch' ? 'guests' : k === 'ziele' ? 'goals' : 'fin';
   if (sec !== app.section) frame(sec);
   const view = $('#view'); if (!view) return;
   const y = window.scrollY, done = () => { if (keepScroll === true) window.scrollTo(0, y); else window.scrollTo(0, 0); };
@@ -311,6 +324,12 @@ export function route(keepScroll) {
     try { BS.ROUTES[sub](view, rest.slice(1).map(decodeURIComponent)); } catch (e) { console.error(e); view.innerHTML = `<div class="note">Fehler: ${h(e.message)}</div>`; }
     return done();
   }
+  if (sec === 'goals') {
+    const sub = ZI.ROUTES[rest[0]] ? rest[0] : 'plan';
+    $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === sub));
+    try { ZI.ROUTES[sub](view); } catch (e) { console.error(e); view.innerHTML = `<div class="note">Fehler: ${h(e.message)}</div>`; }
+    return done();
+  }
   if (k === 'menu') { $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === 'menu')); return menu(view); }
   const fn = ROUTES[k] || V1.start;
   $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === k || (k === 'konto' && a.dataset.k === 'konten') || (k === 'projekt' && a.dataset.k === 'projekte')));
@@ -318,7 +337,7 @@ export function route(keepScroll) {
   done();
 }
 function menu(view) {
-  view.innerHTML = `<h1>Mehr</h1><div class="menu"><a href="#apps" data-raw>${L('‹ Alle Bereiche (Finanzen, Haushalt, Besuch)', '‹ All areas (Finances, Household, Entertaining)')}</a>${NAV.slice(3).map(([k, l]) => `<a href="#${k}">${l}</a>`).join('')}<a href="#" id="lg2" data-raw>${lang() === 'en' ? 'Sprache: Deutsch' : 'Language: English'}</a><a href="#" id="lk2">Sperren</a></div>`;
+  view.innerHTML = `<h1>Mehr</h1><div class="menu"><a href="#apps" data-raw>${L('‹ Alle Bereiche (Finanzen, Haushalt, Besuch, Ziele)', '‹ All areas (Finances, Household, Entertaining, Goals)')}</a>${NAV.slice(3).map(([k, l]) => `<a href="#${k}">${l}</a>`).join('')}<a href="#" id="lg2" data-raw>${lang() === 'en' ? 'Sprache: Deutsch' : 'Language: English'}</a><a href="#" id="lk2">Sperren</a></div>`;
   $('#lg2').onclick = e => { e.preventDefault(); setLang(lang() === 'en' ? 'de' : 'en'); };
   $('#lk2').onclick = e => { e.preventDefault(); lock(); };
 }
