@@ -11,6 +11,7 @@ import { lang } from './i18n.js';
 import { device } from './store.js';
 import { newId } from './vault.js';
 import * as GW from './gewohnheiten.js';
+import { remindView } from './erinnern.js';
 
 export const L = (de, en) => lang() === 'en' ? en : de;
 const Vt = () => app.vault;
@@ -359,8 +360,8 @@ function importForm() {
 
 // Weitere Seiten (am Handy unter „Mehr“)
 function moreView(view) {
-  page(view, L('Mehr', 'More'), `<div class="menu">${NAV.slice(4).map(([k, de, en]) => `<a href="#ziele/${k}">${L(de, en)}</a>`).join('')}<a href="#ziele/journal">Journal</a><a href="#apps">‹ ${L('Alle Bereiche', 'All areas')}</a></div>`, { person: false });
+  page(view, L('Mehr', 'More'), `<div class="menu">${NAV.slice(4).map(([k, de, en]) => `<a href="#ziele/${k}">${L(de, en)}</a>`).join('')}<a href="#ziele/journal">Journal</a><a href="#ziele/erinnern">${L('Erinnerungen', 'Reminders')}</a><a href="#apps">‹ ${L('Alle Bereiche', 'All areas')}</a></div>`, { person: false });
 }
 export const NAV = [['heute', 'Heute', 'Today', GW.todayView], ['gewohnheiten', 'Gewohnheiten', 'Habits', GW.habitsView, 'Gewohnh.', 'Habits'], ['ziele', 'Ziele', 'Goals', goalsView], ['woche', 'Wochenrückblick', 'Weekly review', GW.weekView, 'Woche', 'Week'],
   ['plan', '5-Punkte-Plan', '5-point plan', planView], ['monat', 'Monatsplan', 'Monthly plan', monthView], ['check', 'Checkliste', 'Checklist', checkView], ['familie', 'Familie', 'Family', familyView]];
-export const ROUTES = { ...Object.fromEntries(NAV.map(([k, , , f]) => [k, f])), journal: GW.journalView, mehr: moreView };
+export const ROUTES = { ...Object.fromEntries(NAV.map(([k, , , f]) => [k, f])), journal: GW.journalView, mehr: moreView, erinnern: remindView };

@@ -326,7 +326,7 @@ export function route(keepScroll) {
   }
   if (sec === 'goals') {
     const sub = ZI.ROUTES[rest[0]] ? rest[0] : 'heute';
-    $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === sub || (a.dataset.k === 'mehr' && ZI.NAV.slice(4).some(n => n[0] === sub)) || (a.dataset.k === 'heute' && sub === 'journal')));
+    $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === sub || (a.dataset.k === 'mehr' && sub === 'erinnern') || (a.dataset.k === 'mehr' && ZI.NAV.slice(4).some(n => n[0] === sub)) || (a.dataset.k === 'heute' && sub === 'journal')));
     try { ZI.ROUTES[sub](view, rest.slice(1).map(decodeURIComponent)); } catch (e) { console.error(e); view.innerHTML = `<div class="note">Fehler: ${h(e.message)}</div>`; }
     return done();
   }

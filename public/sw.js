@@ -18,3 +18,18 @@ self.addEventListener('fetch', e => {
   // Netzwerk zuerst (immer aktuelle Version, am Browser-Cache vorbei geprüft), Cache als Rückfall
   e.respondWith(fetch(u.href, { cache: 'no-cache', credentials: 'same-origin' }).then(r => { const cp = r.clone(); caches.open(C).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
 });
+// Erinnerungen: Der Server schickt nur ein leeres Signal. Welcher Text dazu gehört, steht auf dem Gerät.
+function devGet(k) { return new Promise(res => { const r = indexedDB.open('finanzapp-device', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onerror = () => res(null); r.onsuccess = () => { try { const q = r.result.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => { res(q.result); r.result.close(); }; q.onerror = () => res(null); } catch { res(null); } }; }); }
+async function remind() {
+  const s = await devGet('push') || {}, now = new Date(), m = now.getHours() * 60 + now.getMinutes();
+  const ago = x => m - (+x.t.slice(0, 2) * 60 + +x.t.slice(3)), late = (s.list || []).filter(x => x.on && x.d.includes(now.getDay()) && ago(x) >= 0 && ago(x) <= 70);
+  const min = Math.min(...late.map(ago)), hit = late.filter(x => ago(x) === min), test = s.test && Date.now() - s.test < 6e5 && !(min <= 1);
+  const o = b => ({ body: b, icon: 'icon-192.png', badge: 'icon-192.png', tag: 'erinnerung', renotify: true, data: { to: !test && hit[0]?.to || 'heute' } });
+  if (test) return self.registration.showNotification(s.en ? 'Reminders work' : 'Erinnerungen funktionieren', o(s.en ? 'This is your test message.' : 'Das ist deine Testnachricht.'));
+  return self.registration.showNotification(hit.map(x => x.text).filter(Boolean).join(' · ') || (s.en ? 'Reminder' : 'Erinnerung'), o(s.en ? 'Tap to open.' : 'Tippen zum Öffnen.'));
+}
+self.addEventListener('push', e => e.waitUntil(remind()));
+self.addEventListener('notificationclick', e => {
+  e.notification.close(); const url = new URL('./#ziele/' + (e.notification.data?.to || 'heute'), self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(async cs => { const c = cs[0]; if (!c) return self.clients.openWindow(url); await c.focus(); return c.navigate(url).catch(() => {}); }));
+});
