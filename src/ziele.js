@@ -2,7 +2,7 @@
 // Alles liegt verschlüsselt im Tresor-Dokument "goals" – im Code stehen bewusst keine persönlichen Inhalte.
 // { people: {id: Person}, checklist: [{id, group, text}], lists: {id: Liste} }
 // Person: { id, name, order, mission, ultimate, values:[Text], reviewed: "JJJJ-MM-TT",
-//           plan:[{id, a, text, done}], goals:[{id, a, h: q|y|y3, y: Jahr, text, p: 0..100}], months:[{id, m: "JJJJ-MM", a, text, done}], check:{Punkt-ID: "JJJJ-MM-TT"} }
+//           plan:[{id, a, text, done}], goals:[{id, a, h: q|y|y3|y5|y10, y: Jahr, q: Quartal, text, why, p: 0..100, target, cur, unit}], weeks:[{id, w: "JJJJ-Wnn", text, done}], months:[{id, m: "JJJJ-MM", a, text, done}], check:{Punkt-ID: "JJJJ-MM-TT"} }
 // Liste (z. B. Entwicklungsplan eines Kindes): { id, name, order, kind: child|project, note, items:[{id, g: Gruppe, text, note, s: open|started|done}] }
 // Die Oberfläche ist zweisprachig (lang()), deshalb data-raw.
 import { app } from './app.js';
@@ -10,20 +10,22 @@ import { h, $, toast, modal, confirmBox } from './ui.js';
 import { lang } from './i18n.js';
 import { device } from './store.js';
 import { newId } from './vault.js';
+import * as GW from './gewohnheiten.js';
 
-const L = (de, en) => lang() === 'en' ? en : de;
+export const L = (de, en) => lang() === 'en' ? en : de;
 const Vt = () => app.vault;
-const pad = n => String(n).padStart(2, '0');
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-const loc = () => lang() === 'en' ? 'en-GB' : 'de-DE';
-const dLong = s => new Date(s + 'T12:00:00').toLocaleDateString(loc(), { day: 'numeric', month: 'long', year: 'numeric' });
+export const pad = n => String(n).padStart(2, '0');
+export const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+export const loc = () => lang() === 'en' ? 'en-GB' : 'de-DE';
+export const dLong = s => new Date(s + 'T12:00:00').toLocaleDateString(loc(), { day: 'numeric', month: 'long', year: 'numeric' });
 const mLong = m => new Date(m + '-15T12:00:00').toLocaleDateString(loc(), { month: 'long', year: 'numeric' });
 const opt = (v, cur, label) => `<option value="${h(v)}"${String(v) === String(cur) ? ' selected' : ''}>${h(label)}</option>`;
 const empty = () => ({ people: {}, checklist: [], lists: {} });
 
 export const AREAS = [['moral', 'Moral', 'Moral'], ['family', 'Familie', 'Family'], ['fin', 'Finanzen', 'Financial'], ['health', 'Gesundheit', 'Health'], ['care', 'Für andere da sein', 'Care for others']];
 const KSS = ['kss', 'Behalten, anfangen, aufhören', 'Keep, start, stop'];
-const HORIZON = [['q', 'Quartal', 'Quarter'], ['y', 'Jahr', 'Year'], ['y3', '3 Jahre', '3 years']];
+const HORIZON = [['q', 'Quartal', 'Quarter'], ['y', 'Jahr', 'Year'], ['y3', '3 Jahre', '3 years'], ['y5', '5 Jahre', '5 years'], ['y10', '10 Jahre', '10 years']];
+const span = hz => +hz.slice(1) || 1; // Jahre, die ein Ziel abdeckt
 const aName = k => { const a = [...AREAS, KSS].find(x => x[0] === k) || AREAS[0]; return L(a[1], a[2]); };
 
 export const goalsDoc = () => Vt()?.docs.get('goals')?.obj || null;
@@ -49,7 +51,7 @@ export async function loadWho(householdName) {
   who = (await device.get(whoKey())) || null;
   if (!who && householdName) who = people().find(p => p.name === householdName)?.id || null;
 }
-const me = () => people().find(p => p.id === who) || people()[0] || null;
+export const me = () => people().find(p => p.id === who) || people()[0] || null;
 
 export function summary() {
   const p = me(); if (!p) return L('5-Punkte-Plan, Ziele, Checkliste', '5-point plan, goals, checklist');
@@ -62,7 +64,7 @@ let year = new Date().getFullYear(), month = today().slice(0, 7), focusAfter = n
 const opened = new Map(); // auf-/zugeklappte Gruppen über das Neuzeichnen hinweg merken
 const isOpen = (k, def) => opened.has(k) ? opened.get(k) : def;
 
-function page(view, title, body, { person = true } = {}) {
+export function page(view, title, body, { person = true } = {}) {
   const ps = people(), p = me();
   if (person && !p) return start(view);
   view.innerHTML = `<div data-raw class="hh gv zi">
@@ -130,31 +132,57 @@ function planView(view) {
 }
 
 // ---------- Ziele ----------
-const inYear = (g, y) => g.h === 'y3' ? y <= g.y && y > g.y - 3 : g.y === y; // 3-Jahres-Ziele tragen das Zieljahr
+const inYear = (g, y) => y <= g.y && y > g.y - span(g.h); // Mehrjahresziele tragen das Zieljahr
+const prog = g => +g.target > 0 ? Math.min(100, Math.round((+g.cur || 0) / g.target * 100)) : (+g.p || 0);
+// Im Plan? Fortschritt gegen die verstrichene Zeit, mit 10 Punkten Spielraum
+function track(g) {
+  if (prog(g) >= 100) return 'done';
+  if (g.h === 'q' && !g.q) return null; // Quartal nicht bekannt
+  const a = g.h === 'q' ? new Date(g.y, (g.q - 1) * 3, 1) : new Date(g.y - span(g.h) + 1, 0, 1), b = g.h === 'q' ? new Date(g.y, g.q * 3, 1) : new Date(g.y + 1, 0, 1);
+  return prog(g) + 10 >= Math.min(1, Math.max(0, (Date.now() - a) / (b - a))) * 100 ? 'on' : 'behind';
+}
+const TR = { on: ['im Plan', 'on track'], behind: ['im Rückstand', 'behind'], done: ['geschafft', 'done'] };
+// Wochenziele: auf der Ziele-Seite und im Wochenrückblick dieselbe Liste
+export function weekItems(p, w) {
+  const xs = (p.weeks || []).filter(x => x.w === w);
+  return `<ul class="zi-wk">${xs.map(x => `<li class="gv-li">${check(x.id, x.done, x.text)}<button class="gv-x" type="button" data-wdel="${h(x.id)}" aria-label="${h(L('Entfernen', 'Remove'))}">×</button></li>`).join('')}</ul>${addForm('week', L('+ Was muss diese Woche passieren?', '+ What has to happen this week?'))}`;
+}
+export function bindWeek(view, p, w) {
+  onAdd(view, (_, text) => saveP(p.id, q => { (q.weeks ||= []).push({ id: newId('w'), w, text, done: false }); }));
+  view._week = e => {
+    const c = e.target.closest('[data-chk]')?.dataset.chk; if (c) return void saveP(p.id, q => { const x = (q.weeks || []).find(y => y.id === c); if (x) x.done = !x.done; });
+    const d = e.target.closest('[data-wdel]')?.dataset.wdel; if (d) saveP(p.id, q => { q.weeks = q.weeks.filter(y => y.id !== d); });
+  };
+}
 function goalsView(view) {
   const p = me(), all = (p?.goals || []).filter(g => inYear(g, year));
-  const avg = k => { const xs = all.filter(g => g.h === k); return xs.length ? Math.round(xs.reduce((s, g) => s + (+g.p || 0), 0) / xs.length) : null; };
-  const carry = (p?.goals || []).filter(g => g.h === 'y' && g.y === year - 1 && (+g.p || 0) < 100), can = carry.length && !all.some(g => g.h === 'y');
+  const avg = k => { const xs = all.filter(g => g.h === k); return xs.length ? Math.round(xs.reduce((s, g) => s + prog(g), 0) / xs.length) : null; };
+  const carry = (p?.goals || []).filter(g => g.h === 'y' && g.y === year - 1 && prog(g) < 100), can = carry.length && !all.some(g => g.h === 'y');
+  const wk = GW.weekKey(today()), cnt = s => all.filter(g => track(g) === s).length;
   page(view, L('Ziele', 'Goals'), !p ? '' : `
+    <section class="card"><h2>${L('Diese Woche', 'This week')} <span class="muted small">${L('Woche', 'week')} ${+wk.slice(6)}</span></h2>${weekItems(p, wk)}</section>
     <section class="card"><div class="row between"><h2>${L('Leitbild', 'Mission')}</h2><button class="gv-x" type="button" data-act="mission" aria-label="${h(L('Leitbild bearbeiten', 'Edit mission'))}">✎</button></div>
       ${p.mission ? `<p class="lead">${h(p.mission)}</p>` : `<p class="muted">${L('Noch nichts eingetragen.', 'Nothing entered yet.')}</p>`}
       ${p.ultimate ? `<p><span class="label">${L('Oberstes Ziel', 'Ultimate goal')}</span><br>${h(p.ultimate)}</p>` : ''}
       ${p.values?.length ? `<p class="label">${L('Werte', 'Values')}</p><ul class="zi-values">${p.values.map(v => `<li>${h(v)}</li>`).join('')}</ul>` : ''}</section>
     <div class="row between zi-nav"><button type="button" data-act="prev" aria-label="${L('Jahr zurück', 'Previous year')}">‹</button><b>${year}</b><button type="button" data-act="next" aria-label="${L('Jahr vor', 'Next year')}">›</button></div>
-    <div class="kpis card">${HORIZON.map(([k, de, en]) => `<div><p class="label">${L(de, en)}</p><p class="mid">${avg(k) === null ? '–' : avg(k) + ' %'}</p></div>`).join('')}</div>
+    <div class="kpis card">${HORIZON.filter(([k], i) => i < 3 || avg(k) !== null).map(([k, de, en]) => `<div><p class="label">${L(de, en)}</p><p class="mid">${avg(k) === null ? '–' : avg(k) + ' %'}</p></div>`).join('')}</div>
+    <p class="row zi-tr">${['on', 'behind', 'done'].map(s => `<span class="tag ${s}">${cnt(s)} ${L(...TR[s])}</span>`).join('')}</p>
     ${can ? `<div class="note"><p>${L(`Aus ${year - 1} sind ${carry.length} Jahresziele noch nicht bei 100 %.`, `${carry.length} yearly goals from ${year - 1} are not at 100 % yet.`)}</p><button type="button" data-act="carry">${L(`Nach ${year} übernehmen`, `Carry over to ${year}`)}</button></div>` : ''}
     ${AREAS.map(([k]) => `<section class="card zi-area"><h2>${h(aName(k))}</h2>
-      ${HORIZON.map(([hz, de, en]) => { const xs = all.filter(g => g.a === k && g.h === hz); return xs.length ? `<h3>${L(de, en)}${hz === 'y3' ? '' : ' ' + year}</h3>${xs.map(g => `<div class="zi-goal"><div class="row between"><span>${h(g.text)}</span>${pen(g.id)}</div>
-        <div class="zi-prog"><span class="hh-bar"><span style="width:${+g.p || 0}%"></span></span><select data-p="${h(g.id)}" aria-label="${h(L('Fortschritt', 'Progress'))}">${[...new Set([0, 25, 50, 75, 100, +g.p || 0])].sort((a, b) => a - b).map(n => opt(n, +g.p || 0, n + ' %')).join('')}</select></div></div>`).join('')}` : ''; }).join('')}
+      ${HORIZON.map(([hz, de, en]) => { const xs = all.filter(g => g.a === k && g.h === hz); return xs.length ? `<h3>${L(de, en)}${span(hz) > 1 ? '' : ' ' + year}</h3>${xs.map(g => `<div class="zi-goal"><div class="row between"><span>${h(g.text)}${g.why ? `<small class="muted">${h(g.why)}</small>` : ''}${track(g) ? ` <span class="tag ${track(g)}">${h(L(...TR[track(g)]))}</span>` : ''}</span>${pen(g.id)}</div>
+        <div class="zi-prog"><span class="hh-bar"><span style="width:${prog(g)}%"></span></span>${+g.target > 0 ? `<label class="zi-cur"><input data-cur="${h(g.id)}" type="number" inputmode="decimal" step="any" min="0" value="${h(+g.cur || 0)}" aria-label="${h(L('Aktueller Wert', 'Current value'))}"><span>/ ${h(g.target)} ${h(g.unit || '')}</span></label>` : `<select data-p="${h(g.id)}" aria-label="${h(L('Fortschritt', 'Progress'))}">${[...new Set([0, 25, 50, 75, 100, +g.p || 0])].sort((a, b) => a - b).map(n => opt(n, +g.p || 0, n + ' %')).join('')}</select>`}</div></div>`).join('')}` : ''; }).join('')}
       <button class="link" type="button" data-new="${k}">+ ${L('Ziel', 'Goal')}</button></section>`).join('')}`);
   if (!p) return;
-  view.onchange = e => { const id = e.target.dataset?.p; if (id) saveP(p.id, q => patch(q.goals, id, { p: +e.target.value })); };
+  view.onchange = e => { const { p: id, cur } = e.target.dataset || {}; if (id) saveP(p.id, q => patch(q.goals, id, { p: +e.target.value })); if (cur) saveP(p.id, q => patch(q.goals, cur, { cur: Math.max(0, +e.target.value || 0) })); };
+  bindWeek(view, p, wk);
   view._click = (e, act) => {
     if (act === 'prev' || act === 'next') { year += act === 'prev' ? -1 : 1; return goalsView(view); }
     if (act === 'mission') return missionForm(p);
-    if (act === 'carry') return void saveP(p.id, q => { if (!(q.goals || []).some(g => g.h === 'y' && g.y === year)) q.goals.push(...carry.map(g => ({ ...g, id: newId('g'), y: year, p: 0 }))); });
+    if (act === 'carry') return void saveP(p.id, q => { if (!(q.goals || []).some(g => g.h === 'y' && g.y === year)) q.goals.push(...carry.map(g => ({ ...g, id: newId('g'), y: year, p: 0, cur: 0 }))); });
     const a = e.target.closest('[data-new]')?.dataset.new; if (a) return goalForm(p, { a, h: 'y', y: year, text: '', p: 0 });
-    const g = all.find(y => y.id === e.target.closest('[data-edit]')?.dataset.edit); if (g) goalForm(p, g);
+    const g = all.find(y => y.id === e.target.closest('[data-edit]')?.dataset.edit); if (g) return goalForm(p, g);
+    view._week(e);
   };
 }
 function goalForm(p, g) {
@@ -162,13 +190,17 @@ function goalForm(p, g) {
     <label>${L('Ziel (messbar und mit Termin)', 'Goal (measurable, with a date)')}<textarea name="text" rows="3" required maxlength="600">${h(g.text)}</textarea></label>
     <div class="g2"><label>${L('Bereich', 'Area')}<select name="a">${AREAS.map(([k]) => opt(k, g.a, aName(k))).join('')}</select></label>
     <label>${L('Zeitraum', 'Period')}<select name="h">${HORIZON.map(([k, de, en]) => opt(k, g.h, L(de, en))).join('')}</select></label></div>
-    <label>${L('Jahr (bei 3 Jahren: Zieljahr)', 'Year (for 3 years: target year)')}<input name="y" type="number" inputmode="numeric" min="2000" max="2100" required value="${h(g.y)}"></label>
+    <label>${L('Jahr (bei mehreren Jahren: Zieljahr)', 'Year (for several years: target year)')}<input name="y" type="number" inputmode="numeric" min="2000" max="2100" required value="${h(g.y)}"></label>
+    <label id="ziq">${L('Quartal', 'Quarter')}<select name="q">${opt('', g.q || '', '–')}${[1, 2, 3, 4].map(n => opt(n, g.id ? g.q || '' : Math.ceil((new Date().getMonth() + 1) / 3), 'Q' + n)).join('')}</select></label>
+    <div class="g2"><label>${L('Zielwert (optional)', 'Target number (optional)')}<input name="target" type="number" inputmode="decimal" min="0" step="any" value="${h(g.target || '')}"></label><label>${L('Einheit', 'Unit')}<input name="unit" maxlength="20" value="${h(g.unit || '')}"></label></div>
+    <label>${L('Warum ist es wichtig? (optional)', 'Why does it matter? (optional)')}<textarea name="why" rows="2" maxlength="500">${h(g.why || '')}</textarea></label>
     <div class="row between"><div class="row"><button class="primary" type="submit">${L('Speichern', 'Save')}</button><button type="button" data-close>${L('Abbrechen', 'Cancel')}</button></div>${g.id ? `<button type="button" class="danger" id="zidel">${L('Löschen', 'Delete')}</button>` : ''}</div></form>`);
   const f = $('#zif', d);
-  f.h.onchange = () => { if (!g.id) f.y.value = f.h.value === 'y3' ? year + 2 : year; };
+  const sync = () => { $('#ziq', d).hidden = f.h.value !== 'q'; }; sync();
+  f.h.onchange = () => { if (!g.id) f.y.value = year + span(f.h.value) - 1; sync(); };
   f.onsubmit = e => {
     e.preventDefault(); const text = f.text.value.trim(); if (!text) return;
-    const b = { text, a: f.a.value, h: f.h.value, y: +f.y.value };
+    const b = { text, a: f.a.value, h: f.h.value, y: +f.y.value, q: f.h.value === 'q' ? +f.q.value || null : null, target: +f.target.value || null, unit: f.unit.value.trim(), why: f.why.value.trim() };
     saveP(p.id, q => { if (g.id) patch(q.goals, g.id, b); else (q.goals ||= []).push({ id: newId('g'), p: 0, ...b }); }); d.close();
   };
   $('#zidel', d)?.addEventListener('click', () => { saveP(p.id, q => { q.goals = q.goals.filter(y => y.id !== g.id); }); d.close(); });
@@ -278,7 +310,7 @@ function peopleForm() {
 
 // ---------- Übernahme aus einer Datei ----------
 // Ergänzt nur, was noch fehlt (gleiche ID = schon vorhanden). Fortschritt und eigene Änderungen bleiben erhalten.
-const PARTS = [['mission', 'Leitbild und Werte', 'Mission and values'], ['plan', '5-Punkte-Plan', '5-point plan'], ['goals', 'Ziele', 'Goals'], ['months', 'Monatsplan', 'Monthly plan'], ['checklist', 'Checkliste', 'Checklist'], ['lists', 'Familie', 'Family']];
+const PARTS = [['mission', 'Leitbild und Werte', 'Mission and values'], ['plan', '5-Punkte-Plan', '5-point plan'], ['goals', 'Ziele', 'Goals'], ['months', 'Monatsplan', 'Monthly plan'], ['habits', 'Gewohnheiten', 'Habits'], ['checklist', 'Checkliste', 'Checklist'], ['lists', 'Familie', 'Family']];
 const str = (v, n = 1000) => typeof v === 'string' ? v.trim().slice(0, n) : '';
 const okId = v => typeof v === 'string' && /^[a-z0-9][a-z0-9._-]{0,40}$/i.test(v) && !(v in Object.prototype);
 const arr = v => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object' && okId(x.id)).slice(0, 2000);
@@ -290,7 +322,7 @@ export function readImport(text) {
     people: arr(j.people).map((p, i) => ({ id: p.id, name: str(p.name, 30) || 'Person ' + (i + 1), order: i, mission: str(p.mission), ultimate: str(p.ultimate), values: (Array.isArray(p.values) ? p.values : []).map(v => str(v)).filter(Boolean),
       plan: arr(p.plan).map(x => ({ id: x.id, a: areaOk(x.a), text: str(x.text), done: x.done === true })),
       goals: arr(p.goals).map(x => ({ id: x.id, a: areaOk(x.a), h: HORIZON.some(z => z[0] === x.h) ? x.h : 'y', y: Math.trunc(+x.y) || new Date().getFullYear(), text: str(x.text), p: Math.min(100, Math.max(0, +x.p || 0)) })),
-      months: arr(p.months).filter(x => /^\d{4}-(0[1-9]|1[0-2])$/.test(x.m)).map(x => ({ id: x.id, m: x.m, a: areaOk(x.a, [KSS]), text: str(x.text), done: x.done === true })) })),
+      months: arr(p.months).filter(x => /^\d{4}-(0[1-9]|1[0-2])$/.test(x.m)).map(x => ({ id: x.id, m: x.m, a: areaOk(x.a, [KSS]), text: str(x.text), done: x.done === true })), habits: GW.readHabits(p.habits, okId) })),
     checklist: arr(j.checklist).map(x => ({ id: x.id, group: str(x.group, 200), text: str(x.text, 1500) })),
     lists: arr(j.lists).map((l, i) => ({ id: l.id, name: str(l.name, 60), order: i, kind: l.kind === 'project' ? 'project' : 'child', note: str(l.note, 200), items: arr(l.items).map(x => ({ id: x.id, g: str(x.g, 60), text: str(x.text, 200), note: str(x.note, 200), s: NEXT[x.s] ? x.s : 'open' })) }))
   };
@@ -319,10 +351,16 @@ function importForm() {
     try {
       const data = readImport(await file.text()), parts = new Set(PARTS.map(x => x[0]).filter(k => f[k].checked)); let n = 0;
       d.close(); await save(o => { n = applyImport(o, data, parts); });
+      if (parts.has('habits')) n += await GW.applyHabits(data.people.flatMap(p => { const q = D().people[p.id] || people().find(x => x.name === p.name); return q ? p.habits.map(x => ({ ...x, p: q.id })) : []; }));
       toast(n ? L(`${n} Einträge übernommen`, `${n} entries imported`) : L('Alles war schon vorhanden', 'Everything was already there'));
     } catch (err) { toast(err.message, 'err'); }
   };
 }
 
-export const NAV = [['plan', '5-Punkte-Plan', '5-point plan', planView, '5 Punkte', '5 points'], ['ziele', 'Ziele', 'Goals', goalsView], ['monat', 'Monatsplan', 'Monthly plan', monthView, 'Monat', 'Month'], ['check', 'Checkliste', 'Checklist', checkView], ['familie', 'Familie', 'Family', familyView]];
-export const ROUTES = Object.fromEntries(NAV.map(([k, , , f]) => [k, f]));
+// Weitere Seiten (am Handy unter „Mehr“)
+function moreView(view) {
+  page(view, L('Mehr', 'More'), `<div class="menu">${NAV.slice(4).map(([k, de, en]) => `<a href="#ziele/${k}">${L(de, en)}</a>`).join('')}<a href="#ziele/journal">Journal</a><a href="#apps">‹ ${L('Alle Bereiche', 'All areas')}</a></div>`, { person: false });
+}
+export const NAV = [['heute', 'Heute', 'Today', GW.todayView], ['gewohnheiten', 'Gewohnheiten', 'Habits', GW.habitsView, 'Gewohnh.', 'Habits'], ['ziele', 'Ziele', 'Goals', goalsView], ['woche', 'Wochenrückblick', 'Weekly review', GW.weekView, 'Woche', 'Week'],
+  ['plan', '5-Punkte-Plan', '5-point plan', planView], ['monat', 'Monatsplan', 'Monthly plan', monthView], ['check', 'Checkliste', 'Checklist', checkView], ['familie', 'Familie', 'Family', familyView]];
+export const ROUTES = { ...Object.fromEntries(NAV.map(([k, , , f]) => [k, f])), journal: GW.journalView, mehr: moreView };

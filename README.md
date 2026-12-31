@@ -32,6 +32,8 @@ Nach dem Entsperren erscheint eine Startseite mit **Finanzen** und **Haushalt**.
 ## Ziele
 
 - **5-Punkte-Plan**, **Ziele** (Quartal, Jahr, 3 Jahre), **Monatsplan** und **Checkliste** mit Punktestand, je Person umschaltbar
+- **Heute**: Dankbarkeit, Big 3, Spruch oder Vers, Tagesabschluss und Journal
+- **Gewohnheiten**: 7-Tage-Ansicht, Serien, Monat und Jahr, **Wochenrückblick** mit Quote und den letzten 12 Wochen (`src/gewohnheiten.js`, Dokumente `habits` und `day-JJJJ`)
 - **Familie**: Entwicklungspläne und Projekte mit offen / angefangen / erledigt
 - Inhalte kommen über eine Importdatei oder werden in der App eingetragen, liegen verschlüsselt im Tresor-Dokument `goals` (`src/ziele.js`) und stehen nie im Code
 

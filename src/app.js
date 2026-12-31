@@ -259,7 +259,7 @@ function frame(sec) {
   }
   if (sec === 'goals') {
     const nav = ZI.NAV.map(([k, de, en]) => `<a href="#ziele/${k}" data-k="${k}">${L(de, en)}</a>`);
-    const tab = ZI.NAV.map(([k, de, en, , sde, sen]) => `<a href="#ziele/${k}" data-k="${k}">${L(sde || de, sen || en)}</a>`);
+    const tab = [...ZI.NAV.slice(0, 4), ['mehr', 'Mehr', 'More']].map(([k, de, en, , sde, sen]) => `<a href="#ziele/${k}" data-k="${k}">${L(sde || de, sen || en)}</a>`);
     root().innerHTML = `<div class="layout">
       <nav class="side" data-raw><a class="small" href="#apps">‹ ${L('Alle Bereiche', 'All areas')}</a><a class="brand" href="#ziele">${L('Ziele', 'Goals')}</a>${nav.join('')}${foot()}</nav>
       <div class="mainwrap"><div id="scopebar"></div><main id="view" tabindex="-1"></main></div>
@@ -325,9 +325,9 @@ export function route(keepScroll) {
     return done();
   }
   if (sec === 'goals') {
-    const sub = ZI.ROUTES[rest[0]] ? rest[0] : 'plan';
-    $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === sub));
-    try { ZI.ROUTES[sub](view); } catch (e) { console.error(e); view.innerHTML = `<div class="note">Fehler: ${h(e.message)}</div>`; }
+    const sub = ZI.ROUTES[rest[0]] ? rest[0] : 'heute';
+    $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === sub || (a.dataset.k === 'mehr' && ZI.NAV.slice(4).some(n => n[0] === sub)) || (a.dataset.k === 'heute' && sub === 'journal')));
+    try { ZI.ROUTES[sub](view, rest.slice(1).map(decodeURIComponent)); } catch (e) { console.error(e); view.innerHTML = `<div class="note">Fehler: ${h(e.message)}</div>`; }
     return done();
   }
   if (k === 'menu') { $$('[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === 'menu')); return menu(view); }

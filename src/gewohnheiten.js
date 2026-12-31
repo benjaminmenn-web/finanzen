@@ -1,0 +1,255 @@
+// Heute, Gewohnheiten und Wochenrückblick im Bereich „Ziele“.
+// Verschlüsselte Tresor-Dokumente:
+// "habits":   { habits: {id: Gewohnheit}, settings: {quote: {Person-ID: {mode: quote|verse|own|off, own:[Text]}}} }
+// "day-JJJJ": { log: {Gewohnheit-ID: {"JJJJ-MM-TT": "d" erledigt | "m" verpasst | "s" übersprungen | Zahl = Menge}}, days: {Person-ID: {"JJJJ-MM-TT": Tag}} }
+// Gewohnheit: { id, p: Person-ID, name, days:[0..6], unit, target, from, to: letzter Tag (nur Archiv), order, archived, notes: {"JJJJ-MM-TT": Kommentar}, base: {streak, best, total} } – base = Stand vor "from" (z. B. aus einer anderen App)
+// Tag: { thanks, big: [{t, d}], started, mood: good|ok|hard, note, closed }
+import { app } from './app.js';
+import { h, $, toast, modal, confirmBox } from './ui.js';
+import { newId } from './vault.js';
+import { L, me, page, loc, dLong, today, pad, weekItems, bindWeek } from './ziele.js';
+
+const Vt = () => app.vault;
+const at = s => new Date(s + 'T12:00:00');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const addD = (s, n) => { const d = at(s); d.setDate(d.getDate() + n); return iso(d); };
+const wd = s => at(s).getDay();
+const wdShort = s => at(s).toLocaleDateString(loc(), { weekday: 'short' }).slice(0, 2);
+export const monday = s => addD(s, -((wd(s) + 6) % 7));
+export function weekKey(s) { // ISO-Woche: das Jahr des Donnerstags zählt
+  const th = addD(monday(s), 3), y = +th.slice(0, 4), first = monday(y + '-01-04');
+  return `${y}-W${pad(Math.round((at(monday(s)) - at(first)) / 6048e5) + 1)}`;
+}
+const doc = id => Vt()?.docs.get(id)?.obj;
+const allHabits = () => Object.values(doc('habits')?.habits || {}).filter(Boolean).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+const mine = p => allHabits().filter(x => x.p === p.id && !x.archived);
+const val = (id, d) => doc('day-' + d.slice(0, 4))?.log?.[id]?.[d];
+const day = (p, d) => doc('day-' + d.slice(0, 4))?.days?.[p.id]?.[d] || {};
+
+let queue = Promise.resolve();
+function save(id, fn) {
+  const init = () => id === 'habits' ? { habits: {}, settings: {} } : { log: {}, days: {} };
+  queue = queue.then(() => Vt().mutate(id, fn, init)).then(() => Vt().emit(id))
+    .catch(e => { console.error(e); toast(L('Speichern fehlgeschlagen: ', 'Could not save: ') + e.message, 'err'); Vt().emit(id); });
+  return queue;
+}
+const saveDay = (p, d, fn) => save('day-' + d.slice(0, 4), o => { const x = ((o.days ||= {})[p.id] ||= {}); fn(x[d] ||= {}); });
+const setVal = (id, d, v) => save('day-' + d.slice(0, 4), o => { const l = ((o.log ||= {})[id] ||= {}); if (v == null) delete l[d]; else l[d] = v; });
+
+// ---------- Auswertung ----------
+const isDue = (x, d) => d >= x.from && (!x.to || d <= x.to) && (x.days || []).includes(wd(d));
+export const state = (x, d) => { // done | amount | miss | skip | open | off
+  const v = val(x.id, d);
+  if (v === 'd') return 'done'; if (v === 'm') return 'miss'; if (v === 's') return 'skip';
+  if (typeof v === 'number') return v >= (+x.target || 1) ? 'done' : 'amount';
+  return isDue(x, d) ? 'open' : 'off';
+};
+export function stats(x, t = today()) {
+  let run = +x.base?.streak || 0, best = Math.max(run, +x.base?.best || 0), total = +x.base?.total || 0;
+  const end = x.to && x.to < t ? x.to : t;
+  for (let d = x.from; d <= end; d = addD(d, 1)) {
+    const s = state(x, d);
+    if (s === 'done') { run++; total++; if (run > best) best = run; } else if (s === 'miss' || s === 'amount' || (s === 'open' && d < t)) run = 0;
+  }
+  return { streak: run, best, total };
+}
+// Quote über Tage: erledigt / fällig (Übersprungenes zählt nicht mit)
+function rate(hs, from, to) {
+  const t = today(); let due = 0, done = 0;
+  for (let d = from; d <= to && d <= t; d = addD(d, 1)) for (const x of hs) { const s = state(x, d); if (s === 'done') { due++; done++; } else if (s !== 'skip' && s !== 'off') due++; }
+  return { due, done, pct: due ? Math.round(done / due * 100) : null };
+}
+const daysText = x => { const n = (x.days || []).length; return n === 7 ? L('Jeden Tag', 'Every day') : [1, 2, 3, 4, 5, 6, 0].filter(g => x.days.includes(g)).map(g => wdShort(addD('2026-01-04', g))).join(', '); };
+const ST = { done: ['Erledigt', 'Done'], amount: ['Teilmenge', 'Amount'], miss: ['Verpasst', 'Missed'], skip: ['Übersprungen', 'Skipped'], open: ['Offen', 'Open'], off: ['Nicht fällig', 'Not due'] };
+const stName = s => L(...ST[s]);
+const legend = `<span class="gw-dot `;
+const legendHtml = () => `<p class="gw-leg small muted">${Object.keys(ST).map(s => `<span>${legend}${s}"></span>${stName(s)}</span>`).join('')}</p>`;
+const flame = n => n > 0 ? `<span class="gw-fl" title="${h(L('Serie', 'Streak'))}"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-2 1-3 2-4 0 2 1 3 2 3 1-3-1-6 2-10z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>${n}</span>` : '';
+const dot = (x, d, label) => { const s = state(x, d), v = val(x.id, d); return `<button type="button" class="gw-c ${s}${d === today() ? ' now' : ''}" data-h="${h(x.id)}" data-d="${d}" ${d > today() ? 'disabled' : ''} aria-label="${h(`${x.name}, ${dLong(d)}: ${stName(s)}`)}"><span>${h(label)}</span><i>${typeof v === 'number' ? h(v) : s === 'done' ? '✓' : s === 'miss' ? '×' : ''}</i></button>`; };
+
+function markForm(id, d) {
+  const x = allHabits().find(y => y.id === id); if (!x) return; const v = val(id, d), s = state(x, d);
+  const m = modal(`<div data-raw><h2>${h(x.name)}</h2><p class="muted">${h(dLong(d))}</p>
+    <div class="gw-mark">${[['d', 'done'], ['m', 'miss'], ['s', 'skip']].map(([k, c]) => `<button type="button" data-v="${k}" class="${v === k ? 'on' : ''}"><span class="gw-dot ${c}"></span>${stName(c)}</button>`).join('')}</div>
+    <form class="row gw-amt"><label>${L('Genaue Menge', 'Exact amount')}${x.unit ? ` (${h(x.unit)})` : ''}<input name="n" type="number" inputmode="decimal" min="0" step="any" value="${typeof v === 'number' ? v : ''}" placeholder="${h(x.target || '')}"></label><button type="submit">${L('Eintragen', 'Save')}</button></form>
+    ${v != null ? `<button type="button" class="link" data-v="">${L('Eintrag löschen', 'Clear entry')}</button>` : ''}</div>`);
+  m.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { setVal(id, d, b.dataset.v || null); m.close(); } });
+  $('form', m).onsubmit = e => { e.preventDefault(); const n = parseFloat(e.target.n.value); if (!(n >= 0)) return; setVal(id, d, n); m.close(); };
+}
+
+// ---------- Heute ----------
+const QUOTES = [['Siebenmal hinfallen, achtmal aufstehen.', 'Fall seven times, stand up eight.'], ['Steter Tropfen höhlt den Stein.', 'Constant dripping wears away the stone.'], ['Auch der längste Weg beginnt mit dem ersten Schritt.', 'Even the longest journey begins with a single step.'],
+  ['Morgenstund hat Gold im Mund.', 'The early bird catches the worm.'], ['Was du heute kannst besorgen, das verschiebe nicht auf morgen.', 'Never put off till tomorrow what you can do today.'], ['Übung macht den Meister.', 'Practice makes perfect.'],
+  ['In der Ruhe liegt die Kraft.', 'Strength lies in calmness.'], ['Taten sagen mehr als Worte.', 'Actions speak louder than words.'], ['Viele Hände machen der Arbeit bald ein Ende.', 'Many hands make light work.'], ['Rom wurde auch nicht an einem Tag erbaut.', 'Rome was not built in a day.']];
+const VERSES = [['Dies ist der Tag, den der HERR macht; lasset uns freuen und fröhlich darinnen sein. (Psalm 118,24)', 'This is the day which the LORD hath made; we will rejoice and be glad in it. (Psalm 118:24)'], ['Der HERR ist mein Hirte; mir wird nichts mangeln. (Psalm 23,1)', 'The LORD is my shepherd; I shall not want. (Psalm 23:1)'],
+  ['Befiehl dem HERRN deine Wege und hoffe auf ihn; er wird’s wohl machen. (Psalm 37,5)', 'Commit thy way unto the LORD; trust also in him; and he shall bring it to pass. (Psalm 37:5)'], ['Ich vermag alles durch den, der mich mächtig macht, Christus. (Philipper 4,13)', 'I can do all things through Christ which strengtheneth me. (Philippians 4:13)'],
+  ['Alle eure Dinge lasset in der Liebe geschehen! (1. Korinther 16,14)', 'Let all your things be done with charity. (1 Corinthians 16:14)'], ['Laß dich nicht das Böse überwinden, sondern überwinde das Böse mit Gutem. (Römer 12,21)', 'Be not overcome of evil, but overcome evil with good. (Romans 12:21)']];
+let shift = 0;
+const quoteSet = p => ({ mode: 'quote', own: [], ...(doc('habits')?.settings?.quote?.[p.id] || {}) });
+function quote(p) {
+  const q = quoteSet(p); if (q.mode === 'off') return '';
+  const list = q.mode === 'own' && q.own.length ? q.own : (q.mode === 'verse' ? VERSES : QUOTES).map(x => L(...x));
+  return list[(Math.floor(at(today()) / 864e5) + shift) % list.length];
+}
+const MOOD = [['good', 'Guter Tag', 'Good day'], ['ok', 'Mittel', 'So-so'], ['hard', 'Schwerer Tag', 'Hard day']];
+function ring3(big) {
+  const c = 2 * Math.PI * 52, seg = c / 3 - 12;
+  return `<svg viewBox="0 0 120 120" aria-hidden="true">${[0, 1, 2].map(i => `<circle cx="60" cy="60" r="52" class="${big[i]?.d ? 'on' : ''}" stroke-dasharray="${seg.toFixed(1)} ${(c - seg).toFixed(1)}" transform="rotate(${-90 + i * 120 + 6.5} 60 60)"/>`).join('')}</svg>`;
+}
+export function todayView(view) {
+  const p = me(), t = today(), x = p ? day(p, t) : {}, big = x.big || [], dn = big.filter(b => b.d).length, q = p && quote(p), due = p ? mine(p).filter(y => isDue(y, t)) : [];
+  page(view, L('Heute', 'Today'), !p ? '' : `<p class="muted gw-date">${h(at(t).toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
+    <div class="gw-ring">${ring3(big)}<div><small>${L('Big 3 heute', 'Big 3 today')}</small><b>${dn}<span>/3</span></b><small>${big.length ? (dn === big.length ? L('geschafft', 'done') : L('läuft', 'in progress')) : L('noch nicht gesetzt', 'not set yet')}</small></div></div>
+    <button type="button" class="${x.started ? '' : 'primary '}gw-wide" data-act="start">${x.started ? L('Tag bearbeiten', 'Edit the day') : L('Tag beginnen', 'Set the day')}</button>
+    ${big.length ? `<section class="hh-rt gv-ph"><div class="hh-rth"><b>Big 3</b></div><ul>${big.map((b, i) => `<li><button class="hh-chk${b.d ? ' on' : ''}" type="button" data-big="${i}" aria-pressed="${!!b.d}"><i></i><span>${h(b.t)}</span></button></li>`).join('')}</ul></section>` : ''}
+    ${due.length ? `<section class="card"><div class="row between"><h2>${L('Gewohnheiten heute', 'Habits today')}</h2><span class="muted small">${due.filter(y => state(y, t) === 'done').length}/${due.length}</span></div>${due.map(y => `<div class="gw-today">${dot(y, t, wdShort(t))}<span>${h(y.name)}</span>${flame(stats(y).streak)}</div>`).join('')}</section>` : ''}
+    <button type="button" class="gw-wide" data-act="close">${x.closed ? L('Tagesabschluss bearbeiten', 'Edit day review') : L('Tag abschließen', 'Close the day')}</button>
+    <section class="card"><div class="row between"><p class="label">${L('Spruch des Tages', 'Quote of the day')}</p><div class="row">${q ? `<button type="button" class="link" data-act="next">${L('Anderer', 'Another')}</button>` : ''}<button type="button" class="link" data-act="quote">${L('Einstellen', 'Settings')}</button></div></div>${q ? `<p class="lead gw-q">${h(q)}</p>` : ''}</section>
+    <p><a class="btn" href="#ziele/journal">${L('Journal: alles, was du geschrieben hast', 'Journal: everything you wrote')} ›</a></p>`);
+  if (!p) return;
+  view._click = (e, act) => {
+    if (act === 'start') return startDay(p); if (act === 'close') return closeDay(p); if (act === 'quote') return quoteForm(p);
+    if (act === 'next') { shift++; return todayView(view); }
+    const b = e.target.closest('[data-big]'); if (b) return void saveDay(p, t, z => { const y = z.big?.[+b.dataset.big]; if (y) y.d = !y.d; });
+    const c = e.target.closest('[data-h]'); if (c) { if (state(allHabits().find(y => y.id === c.dataset.h), t) === 'open') setVal(c.dataset.h, t, 'd'); else markForm(c.dataset.h, t); }
+  };
+}
+function startDay(p) {
+  const t = today(), x = day(p, t), q = quote(p), n = q ? 3 : 2; let step = 1;
+  const m = modal(`<form data-raw id="gwf"><p class="label" id="gwn"></p><div class="gw-steps">${Array.from({ length: n }, () => '<i></i>').join('')}</div>
+    <section data-s="1"><h2>${L('Wofür bist du heute dankbar?', 'What are you grateful for today?')}</h2><textarea name="thanks" rows="5" maxlength="3000" placeholder="${h(L('Eine Sache reicht', 'One thing is enough'))}">${h(x.thanks || '')}</textarea><p class="small muted">${L('Du findest es später im Journal wieder.', 'You can find it later in the journal.')}</p></section>
+    <section data-s="2" hidden><h2>${L('Welche drei Dinge machen den Tag zum Erfolg?', 'Which three things would make today a success?')}</h2>${[0, 1, 2].map(i => `<label>${i + 1}<input name="b${i}" maxlength="200" autocomplete="off" value="${h(x.big?.[i]?.t || '')}" placeholder="${h(i ? L('Danach', 'Next') : L('Das Wichtigste', 'The most important one'))}"></label>`).join('')}</section>
+    ${q ? `<section data-s="3" hidden><p class="label">${L('Spruch des Tages', 'Quote of the day')}</p><p class="gw-q lead">${h(q)}</p></section>` : ''}
+    <div class="row"><button class="primary" type="submit" id="gwgo"></button><button type="button" id="gwb">${L('Zurück', 'Back')}</button></div></form>`);
+  const f = $('#gwf', m), show = () => {
+    f.querySelectorAll('[data-s]').forEach(s => { s.hidden = +s.dataset.s !== step; }); f.querySelectorAll('.gw-steps i').forEach((s, i) => s.classList.toggle('on', i < step));
+    $('#gwn', m).textContent = L(`Schritt ${step} von ${n}`, `Step ${step} of ${n}`); $('#gwgo', m).textContent = step === n ? L('Tag starten', 'Start the day') : L('Weiter', 'Continue'); $('#gwb', m).hidden = step === 1;
+  };
+  $('#gwb', m).onclick = () => { step--; show(); };
+  f.onsubmit = e => {
+    e.preventDefault(); if (step < n) { step++; return show(); }
+    const thanks = f.thanks.value.trim(), ts = [0, 1, 2].map(i => f['b' + i].value.trim()).filter(Boolean);
+    saveDay(p, t, z => { const old = z.big || []; z.thanks = thanks; z.big = ts.map(s => ({ t: s, d: !!old.find(o => o.t === s)?.d })); z.started = true; }); m.close();
+  };
+  show();
+}
+function closeDay(p) {
+  const t = today(), x = day(p, t);
+  const m = modal(`<form data-raw id="gwf"><h2>${L('Tag abschließen', 'Close the day')}</h2>
+    ${(x.big || []).map((b, i) => `<label class="check"><input type="checkbox" name="c${i}"${b.d ? ' checked' : ''}> ${h(b.t)}</label>`).join('')}
+    <fieldset><legend>${L('Wie war der Tag?', 'How was the day?')}</legend>${MOOD.map(([k, de, en]) => `<label class="check"><input type="radio" name="mood" value="${k}"${(x.mood || 'good') === k ? ' checked' : ''}> ${L(de, en)}</label>`).join('')}</fieldset><p></p>
+    <label>${L('Was nimmst du mit?', 'What do you take away?')}<textarea name="note" rows="5" maxlength="3000">${h(x.note || '')}</textarea></label>
+    <div class="row"><button class="primary" type="submit">${L('Abschließen', 'Close')}</button><button type="button" data-close>${L('Abbrechen', 'Cancel')}</button></div></form>`);
+  const f = $('#gwf', m);
+  f.onsubmit = e => { e.preventDefault(); const mood = f.mood.value, note = f.note.value.trim(), c = (x.big || []).map((_, i) => f['c' + i].checked); saveDay(p, t, z => { (z.big || []).forEach((b, i) => { if (i < c.length) b.d = c[i]; }); Object.assign(z, { mood, note, closed: true }); }); m.close(); };
+}
+function quoteForm(p) {
+  const q = quoteSet(p);
+  const m = modal(`<form data-raw id="gwf"><h2>${L('Spruch des Tages', 'Quote of the day')}</h2>
+    ${[['quote', 'Sprichwort', 'Proverb'], ['verse', 'Bibelvers (Luther 1912)', 'Bible verse (King James)'], ['own', 'Eigene Texte', 'My own texts'], ['off', 'Nichts', 'Nothing']].map(([k, de, en]) => `<label class="check"><input type="radio" name="mode" value="${k}"${q.mode === k ? ' checked' : ''}> ${L(de, en)}</label>`).join('')}
+    <label>${L('Eigene Texte, einer pro Zeile', 'My own texts, one per line')}<textarea name="own" rows="6" maxlength="20000">${h(q.own.join('\n'))}</textarea></label>
+    <div class="row"><button class="primary" type="submit">${L('Speichern', 'Save')}</button><button type="button" data-close>${L('Abbrechen', 'Cancel')}</button></div></form>`);
+  const f = $('#gwf', m);
+  f.onsubmit = e => { e.preventDefault(); const b = { mode: f.mode.value, own: f.own.value.split('\n').map(s => s.trim()).filter(Boolean) }; save('habits', o => { ((o.settings ||= {}).quote ||= {})[p.id] = b; }); m.close(); };
+}
+let shown = 30;
+export function journalView(view) {
+  const p = me(), out = [];
+  if (p) for (const [id, d] of Vt().docs) if (id.startsWith('day-')) for (const [k, x] of Object.entries(d.obj.days?.[p.id] || {})) if (x && (x.thanks || x.note || x.big?.length || x.mood)) out.push([k, x]);
+  out.sort((a, b) => a[0] < b[0] ? 1 : -1);
+  page(view, 'Journal', !p ? '' : `<p class="small"><a href="#ziele/heute">‹ ${L('Heute', 'Today')}</a></p>
+    ${out.slice(0, shown).map(([k, x]) => `<section class="card"><div class="row between"><h2>${h(dLong(k))}</h2>${x.mood ? `<span class="tag">${h(L(...(MOOD.find(z => z[0] === x.mood) || MOOD[1]).slice(1)))}</span>` : ''}</div>
+      ${x.thanks ? `<p class="label">${L('Dankbar für', 'Grateful for')}</p><p class="gw-txt">${h(x.thanks)}</p>` : ''}${x.big?.length ? `<p class="label">Big 3</p><ul class="zi-values">${x.big.map(b => `<li>${b.d ? '✓ ' : ''}${h(b.t)}</li>`).join('')}</ul>` : ''}${x.note ? `<p class="label">${L('Mitgenommen', 'Takeaway')}</p><p class="gw-txt">${h(x.note)}</p>` : ''}</section>`).join('') || `<p class="note">${L('Noch nichts geschrieben.', 'Nothing written yet.')}</p>`}
+    ${out.length > shown ? `<button type="button" data-act="more">${L('Mehr anzeigen', 'Show more')}</button>` : ''}`);
+  view._click = (e, act) => { if (act === 'more') { shown += 30; journalView(view); } };
+}
+
+// ---------- Gewohnheiten ----------
+let calM = null, calFor = null, calMode = 'm';
+export function habitsView(view, [id] = []) {
+  const p = me(), one = id && allHabits().find(x => x.id === id); if (p && one) return habitView(view, one);
+  const t = today(), hs = p ? mine(p) : [], old = p ? allHabits().filter(x => x.p === p.id && x.archived) : [], ds = Array.from({ length: 7 }, (_, i) => addD(t, i - 6));
+  page(view, L('Gewohnheiten', 'Habits'), !p ? '' : `<p class="muted small">${L('Woche', 'Week')} ${+weekKey(t).slice(6)} · ${L('letzte 7 Tage', 'last 7 days')}</p>
+    ${hs.length ? `<div class="gw-7 gw-head">${ds.map(d => `<span class="${d === t ? 'now' : ''}">${h(wdShort(d))}<b>${+d.slice(8)}</b></span>`).join('')}</div>
+      ${hs.map(x => `<section class="gw-row"><a href="#ziele/gewohnheiten/${h(x.id)}"><b>${h(x.name)}</b>${flame(stats(x).streak)}</a><div class="gw-7">${ds.map(d => dot(x, d, wdShort(d))).join('')}</div></section>`).join('')}${legendHtml()}`
+      : `<p class="note">${L('Noch keine Gewohnheiten.', 'No habits yet.')}</p>`}
+    <p><button type="button" class="primary" data-act="new">+ ${L('Gewohnheit', 'Habit')}</button></p>
+    ${old.length ? `<details data-g="h-old"><summary>${L(`Archiv (${old.length})`, `Archive (${old.length})`)}</summary>${old.map(x => `<p><a href="#ziele/gewohnheiten/${h(x.id)}">${h(x.name)}</a> <span class="muted small">${h(x.from.slice(0, 4))}${x.to && x.to.slice(0, 4) !== x.from.slice(0, 4) ? '–' + h(x.to.slice(0, 4)) : ''}</span></p>`).join('')}</details>` : ''}`);
+  if (!p) return;
+  view._click = (e, act) => { if (act === 'new') return habitForm(p, null); const c = e.target.closest('[data-h]'); if (c) markForm(c.dataset.h, c.dataset.d); };
+}
+function habitView(view, x) {
+  const t = today(); if (calFor !== x.id) { calFor = x.id; calM = (x.to || t).slice(0, 7); } const y = calM.slice(0, 4), last = m => iso(new Date(+m.slice(0, 4), +m.slice(5), 0, 12)), s = stats(x), r = rate([x], calM + '-01', last(calM)), ry = rate([x], y + '-01-01', y + '-12-31'), cur = rate([x], t.slice(0, 7) + '-01', t);
+  const cells = m => { const n = +last(m).slice(8); return Array.from({ length: n }, (_, i) => m + '-' + pad(i + 1)); }, mon = (m, o) => at(m + '-15').toLocaleDateString(loc(), o);
+  const notes = Object.entries(x.notes || {}).filter(([d]) => d.startsWith(calMode === 'm' ? calM : y)).sort();
+  page(view, h(x.name), `<p class="small"><a href="#ziele/gewohnheiten">‹ ${L('Alle Gewohnheiten', 'All habits')}</a> · <span class="muted">${h(daysText(x))}${x.target ? ` · ${h(x.target)} ${h(x.unit || '')}` : ''}</span></p>
+    <div class="kpis card gw-k">${[[s.streak, L('Serie', 'streak')], [s.best, L('beste', 'best')], [cur.pct === null ? '–' : cur.pct + ' %', mon(t.slice(0, 7), { month: 'short' })], [s.total, L('Tage erledigt', 'days done')]].map(([a, b]) => `<div><p class="mid">${a}</p><p class="label">${h(b)}</p></div>`).join('')}</div>
+    <div class="seg gv-tabs"><button type="button" data-act="m" class="${calMode === 'm' ? 'on' : ''}">${L('Monat', 'Month')}</button><button type="button" data-act="y" class="${calMode === 'y' ? 'on' : ''}">${L('Jahr', 'Year')}</button></div>
+    <div class="row between zi-nav"><button type="button" data-act="prev" aria-label="${L('Zurück', 'Back')}">‹</button><span><b>${calMode === 'm' ? h(mon(calM, { month: 'long', year: 'numeric' })) : y}</b> <span class="muted small">${L(`${(calMode === 'm' ? r : ry).done} von ${(calMode === 'm' ? r : ry).due} fälligen Tagen`, `${(calMode === 'm' ? r : ry).done} of ${(calMode === 'm' ? r : ry).due} due days`)}</span></span><button type="button" data-act="next" aria-label="${L('Vor', 'Next')}">›</button></div>
+    ${calMode === 'm' ? `<div class="gw-7 gw-cal">${[1, 2, 3, 4, 5, 6, 7].map(i => `<small>${h(wdShort(addD('2026-01-04', i)))}</small>`).join('')}${'<span></span>'.repeat((wd(calM + '-01') + 6) % 7)}${cells(calM).map(d => dot(x, d, +d.slice(8))).join('')}</div>`
+      : `<div class="card gw-year">${Array.from({ length: 12 }, (_, i) => y + '-' + pad(i + 1)).map(m => `<div><small>${h(mon(m, { month: 'short' }))}</small><span>${cells(m).map(d => `<i class="gw-dot ${d > t ? 'off' : state(x, d)}" title="${h(dLong(d))}"></i>`).join('')}</span></div>`).join('')}</div>`}
+    ${legendHtml()}${notes.length ? `<section class="card"><h2>${L('Kommentare', 'Comments')}</h2>${notes.map(([d, n]) => `<p><span class="muted small">${h(dLong(d))}</span><br>${h(n)}</p>`).join('')}</section>` : ''}<p><button type="button" data-act="edit">${L('Gewohnheit bearbeiten', 'Edit habit')}</button></p>`, { person: false });
+  view._click = (e, act) => {
+    if (act === 'm' || act === 'y') { calMode = act; return habitView(view, x); }
+    if (act === 'prev' || act === 'next') { const d = new Date(+calM.slice(0, 4), +calM.slice(5) - 1 + (act === 'prev' ? -1 : 1) * (calMode === 'y' ? 12 : 1), 1, 12); calM = iso(d).slice(0, 7); return habitView(view, x); }
+    if (act === 'edit') return habitForm(me(), x);
+    const c = e.target.closest('[data-h]'); if (c) markForm(c.dataset.h, c.dataset.d);
+  };
+}
+function habitForm(p, x) {
+  const hs = mine(p), pos = x ? hs.findIndex(y => y.id === x.id) : hs.length, b = x?.base || {};
+  const m = modal(`<form data-raw id="gwf"><h2>${x ? L('Gewohnheit bearbeiten', 'Edit habit') : L('Neue Gewohnheit', 'New habit')}</h2>
+    <label>${L('Name', 'Name')}<input name="name" required maxlength="80" value="${h(x?.name || '')}"></label>
+    <fieldset><legend>${L('An welchen Tagen?', 'On which days?')}</legend><div class="hh-days">${[1, 2, 3, 4, 5, 6, 0].map(g => `<label><input type="checkbox" name="d${g}"${!x || x.days.includes(g) ? ' checked' : ''}><span>${h(wdShort(addD('2026-01-04', g)))}</span></label>`).join('')}</div></fieldset><p></p>
+    <div class="g2"><label>${L('Zielmenge (optional)', 'Target amount (optional)')}<input name="target" type="number" inputmode="decimal" min="0" step="any" value="${h(x?.target || '')}"></label><label>${L('Einheit', 'Unit')}<input name="unit" maxlength="20" value="${h(x?.unit || '')}" placeholder="min, km …"></label></div>
+    <div class="g2"><label>${L('Beginn', 'Start')}<input name="from" type="date" required max="${today()}" value="${h(x?.from || today())}"></label>${x && !x.archived ? `<label>${L('Position', 'Position')}<select name="pos">${hs.map((_, i) => `<option value="${i}"${i === pos ? ' selected' : ''}>${i + 1}</option>`).join('')}</select></label>` : ''}</div>
+    <details${b.streak || b.best ? ' open' : ''}><summary>${L('Stand aus einer anderen App übernehmen', 'Carry over from another app')}</summary><div class="g3">${[['streak', 'Serie', 'Streak'], ['best', 'Beste', 'Best'], ['total', 'Tage gesamt', 'Total days']].map(([k, de, en]) => `<label>${L(de, en)}<input name="${k}" type="number" inputmode="numeric" min="0" value="${h(b[k] || '')}"></label>`).join('')}</div><p class="small muted">${L('Stand am Tag vor dem Beginn.', 'As of the day before the start.')}</p></details>
+    <div class="row between"><div class="row"><button class="primary" type="submit">${L('Speichern', 'Save')}</button><button type="button" data-close>${L('Abbrechen', 'Cancel')}</button></div>${x ? `<div class="row"><button type="button" id="gwa">${x.archived ? L('Zurückholen', 'Restore') : L('Archivieren', 'Archive')}</button><button type="button" class="danger" id="gwd">${L('Löschen', 'Delete')}</button></div>` : ''}</div></form>`);
+  const f = $('#gwf', m);
+  f.onsubmit = e => {
+    e.preventDefault(); const name = f.name.value.trim(), days = [0, 1, 2, 3, 4, 5, 6].filter(g => f['d' + g].checked); if (!name) return;
+    if (!days.length) return toast(L('Bitte mindestens einen Tag wählen.', 'Please choose at least one day.'), 'err');
+    const body = { name, days, target: +f.target.value || null, unit: f.unit.value.trim(), from: f.from.value, base: { streak: +f.streak.value || 0, best: +f.best.value || 0, total: +f.total.value || 0 } }, np = f.pos ? +f.pos.value : null;
+    save('habits', o => {
+      const hid = x?.id || newId('h'); o.habits[hid] = { ...(o.habits[hid] || { id: hid, p: p.id, order: Object.keys(o.habits).length }), ...body };
+      if (np !== null && np !== pos) { const ids = hs.map(y => y.id).filter(y => y !== hid); ids.splice(np, 0, hid); ids.forEach((y, i) => { if (o.habits[y]) o.habits[y].order = i; }); }
+    }); m.close();
+  };
+  $('#gwa', m)?.addEventListener('click', () => { save('habits', o => { const y = o.habits[x.id]; if (y.archived) { y.archived = false; delete y.to; } else { y.archived = true; y.to = today(); } }); m.close(); });
+  $('#gwd', m)?.addEventListener('click', async () => { m.close(); if (await confirmBox(L(`„${x.name}“ mit dem ganzen Verlauf löschen? Archivieren behält den Verlauf.`, `Delete “${x.name}” and its whole history? Archiving keeps the history.`), { ok: L('Löschen', 'Delete'), danger: true })) { const ys = [...Vt().docs.keys()].filter(k => k.startsWith('day-')); await save('habits', o => { delete o.habits[x.id]; }); for (const k of ys) await save(k, o => { if (!o.log?.[x.id]) return false; delete o.log[x.id]; }); location.hash = '#ziele/gewohnheiten'; } });
+}
+
+// ---------- Wochenrückblick ----------
+let wkOff = 0;
+export function weekView(view) {
+  const p = me(), t = today(), mo = addD(monday(t), wkOff * 7), ds = Array.from({ length: 7 }, (_, i) => addD(mo, i)), hs = p ? mine(p) : [], r = rate(hs, mo, ds[6]);
+  let bd = 0, bn = 0, good = 0; if (p) { for (const d of ds) for (const b of day(p, d).big || []) { bn++; if (b.d) bd++; } let d = day(p, t).mood ? t : addD(t, -1); while (day(p, d).mood === 'good') { good++; d = addD(d, -1); } }
+  const lvl = d => { if (d > t) return 'x'; const q = rate(hs, d, d).pct; return q === null ? 'x' : q >= 80 ? '3' : q >= 40 ? '2' : q > 0 ? '1' : '0'; };
+  page(view, L('Wochenrückblick', 'Weekly review'), !p ? '' : `
+    <div class="row between zi-nav"><button type="button" data-act="prev" aria-label="${L('Woche zurück', 'Previous week')}">‹</button><span><b>${L('Woche', 'Week')} ${+weekKey(mo).slice(6)}</b> <span class="muted small">${h(at(mo).toLocaleDateString(loc(), { day: 'numeric', month: 'short' }))} – ${h(at(ds[6]).toLocaleDateString(loc(), { day: 'numeric', month: 'short' }))}</span></span><button type="button" data-act="next" ${wkOff >= 0 ? 'disabled' : ''} aria-label="${L('Woche vor', 'Next week')}">›</button></div>
+    <div class="kpis card gw-k"><div><p class="mid" id="gwpct">${r.pct === null ? '–' : r.pct + ' %'}</p><p class="label">${L('Gewohnheiten erledigt', 'habits done')}</p></div><div><p class="mid">${bn ? Math.round(bd / bn * 100) + ' %' : '–'}</p><p class="label">${L('Big 3 erledigt', 'Big 3 done')}</p></div><div><p class="mid">${good}</p><p class="label">${L('gute Tage in Folge', 'good days in a row')}</p></div></div>
+    <section class="card"><div class="gw-7 gw-bars">${ds.map(d => { const q = rate(hs, d, d).pct, big = day(p, d).big || []; return `<div class="${d === t ? 'now' : ''}" title="${h(dLong(d))}: ${q === null ? '–' : q + ' %'}"><span><i style="height:${q || 0}%"></i></span>${[0, 1, 2].map(i => `<em class="${big[i]?.d ? 'on' : ''}"></em>`).join('')}<small>${h(wdShort(d))}</small></div>`; }).join('')}</div><p class="small muted">${L('Balken = erledigte Gewohnheiten. Punkte = Big 3.', 'Bar = habits done. Dots = Big 3.')}</p></section>
+    <section class="card"><h2>${L('Wochenziele', 'Week goals')}</h2>${weekItems(p, weekKey(mo))}</section>
+    <section class="card"><h2>${L('Serien', 'Streaks')}</h2>${hs.map(x => ({ x, s: stats(x) })).sort((a, b) => b.s.streak - a.s.streak).map(({ x, s }) => `<div class="gw-st"><span>${h(x.name)}</span><b>${s.streak}</b><small class="muted">${L('beste', 'best')} ${s.best}</small></div>`).join('') || `<p class="muted">${L('Noch keine Gewohnheiten.', 'No habits yet.')}</p>`}</section>
+    <section class="card"><h2>${L('Letzte 12 Wochen', 'Last 12 weeks')}</h2><div class="gw-heat">${Array.from({ length: 12 }, (_, w) => Array.from({ length: 7 }, (_, i) => { const d = addD(monday(t), (w - 11) * 7 + i); return `<i class="l${lvl(d)}" title="${h(dLong(d))}"></i>`; }).join('')).join('')}</div></section>`);
+  if (!p) return;
+  bindWeek(view, p, weekKey(mo));
+  view._click = (e, act) => { if (act === 'prev' || act === 'next') { wkOff += act === 'prev' ? -1 : 1; return weekView(view); } view._week(e); };
+}
+
+// ---------- Übernahme aus der Importdatei ----------
+const DAY = /^\d{4}-\d\d-\d\d$/;
+const num = v => Math.max(0, Math.trunc(+v) || 0);
+export function readHabits(xs, okId) {
+  return (Array.isArray(xs) ? xs : []).filter(x => x && okId(x.id) && typeof x.name === 'string' && /^\d{4}-\d\d-\d\d$/.test(x.from)).slice(0, 200).map((x, i) => ({
+    habit: { id: x.id, name: x.name.trim().slice(0, 80), days: [0, 1, 2, 3, 4, 5, 6].filter(g => Array.isArray(x.days) ? x.days.includes(g) : true), unit: '', target: null, from: x.from, order: i, ...(x.archived === true ? { archived: true } : {}), ...(DAY.test(x.to) ? { to: x.to } : {}), notes: Object.fromEntries(Object.entries(x.notes || {}).filter(([d, n]) => DAY.test(d) && typeof n === 'string').map(([d, n]) => [d, n.slice(0, 500)])), base: { streak: num(x.base?.streak), best: num(x.base?.best), total: num(x.base?.total) } },
+    log: Object.entries(x.log || {}).filter(([d, v]) => /^\d{4}-\d\d-\d\d$/.test(d) && (['d', 'm', 's'].includes(v) || (typeof v === 'number' && v >= 0)))
+  }));
+}
+export async function applyHabits(list) { // list: [{p, habit, log}]
+  let n = 0; const fresh = list.filter(x => !doc('habits')?.habits?.[x.habit.id]); if (!fresh.length) return 0;
+  const years = new Set(fresh.flatMap(x => x.log.map(([d]) => d.slice(0, 4))));
+  for (const y of years) await save('day-' + y, o => { o.log ||= {}; for (const x of fresh) for (const [d, v] of x.log) if (d.startsWith(y)) { const l = o.log[x.habit.id] ||= {}; l[d] ??= v; } });
+  await save('habits', o => { n = 0; for (const x of fresh) if (!o.habits[x.habit.id]) { o.habits[x.habit.id] = { ...x.habit, p: x.p }; n++; } });
+  return n;
+}
