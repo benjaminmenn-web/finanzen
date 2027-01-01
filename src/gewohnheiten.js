@@ -75,6 +75,9 @@ function span(fam, from, to) {
   }
   return { due, done, best, pct: due ? Math.round(done / due * 100) : null };
 }
+// Gesamtquote: alle erledigten durch alle fälligen Tage mehrerer Gewohnheiten
+function total(fams, from, to) { let due = 0, done = 0; for (const f of fams) { const z = span(f, from, to); due += z.due; done += z.done; } return { due, done, pct: due ? Math.round(done / due * 100) : null }; }
+const pc = v => v === null ? '–' : v + ' %';
 const yearOf = (fam, y) => span(fam, y + '-01-01', y + '-12-31');
 function yearsOf(fam) { const a = Math.min(...fam.map(y => +y.from.slice(0, 4))), b = Math.max(...fam.map(y => +(y.to || today()).slice(0, 4))); return Array.from({ length: b - a + 1 }, (_, i) => String(b - i)).map(y => ({ y, ...yearOf(fam, y) })).filter(z => z.due || z.y === today().slice(0, 4)); }
 // Gleicher Name bis auf Jahreszahl, Artikel und Mehrzahl
@@ -194,19 +197,25 @@ export function journalView(view) {
 }
 
 // ---------- Gewohnheiten ----------
+let ovY = null;
 let calM = null, calFor = null, calMode = 'm';
 export function habitsView(view, [id] = []) {
   const p = me(), one = id && allHabits().find(x => x.id === id); if (p && one) return habitView(view, one);
   const t = today(), hs = p ? mine(p) : [], old = p ? allHabits().filter(x => x.p === p.id && x.archived && !linked().has(x.id)) : [], sug = hs.filter(x => suggest(x).length), yr = t.slice(0, 4), ds = Array.from({ length: 7 }, (_, i) => addD(t, i - 6));
+  const fams = hs.map(x => family(x)), oy = ovY || yr, lnk = linked(), ofs = p ? allHabits().filter(x => x.p === p.id && !lnk.has(x.id)).map(x => family(x)) : [], first = Math.min(+yr, ...ofs.flat().map(x => +x.from.slice(0, 4)));
+  const ov = ofs.map(f => ({ x: f[0], ...yearOf(f, oy) })).filter(z => z.due || (oy === yr && !z.x.archived)), all = total(ofs, oy + '-01-01', oy + '-12-31');
   page(view, L('Gewohnheiten', 'Habits'), !p ? '' : `<p class="muted small">${L('Woche', 'Week')} ${+weekKey(t).slice(6)} · ${L('letzte 7 Tage', 'last 7 days')}</p>
+    ${hs.length ? `<div class="kpis card gw-k" id="gwall">${[[total(fams, monday(t), t).pct, L('diese Woche', 'this week')], [total(fams, t.slice(0, 7) + '-01', t).pct, at(t).toLocaleDateString(loc(), { month: 'long' })], [total(fams, yr + '-01-01', t).pct, yr]].map(([v, l]) => `<div><p class="mid">${pc(v)}</p><p class="label">${h(l)}</p></div>`).join('')}<p class="small muted gw-kn">${L('Alle Gewohnheiten zusammen', 'All habits together')}</p></div>` : ''}
     ${sug.length ? `<div class="note"><p>${L('Im Archiv liegen Vorgänger aus früheren Jahren. Verbinde sie, dann siehst du alle Jahre im Vergleich.', 'Your archive has predecessors from earlier years. Connect them to compare all years.')}</p><button type="button" data-act="link">${L('Vorjahre verbinden', 'Connect earlier years')}</button></div>` : ''}
     ${hs.length ? `<div class="gw-7 gw-head">${ds.map(d => `<span class="${d === t ? 'now' : ''}">${h(wdShort(d))}<b>${+d.slice(8)}</b></span>`).join('')}</div>
       ${hs.map(x => `<section class="gw-row"><a href="#ziele/gewohnheiten/${h(x.id)}"><b>${h(x.name)}</b>${flame(stats(x).streak)}${(v => v === null ? '' : `<span class="gw-pc muted small">${yr}: ${v} %</span>`)(yearOf(family(x), yr).pct)}</a><div class="gw-7">${ds.map(d => dot(x, d, wdShort(d))).join('')}</div></section>`).join('')}${legendHtml()}`
       : `<p class="note">${L('Noch keine Gewohnheiten.', 'No habits yet.')}</p>`}
+    ${ofs.length ? `<section class="card" id="gwov"><h2>${L('Jahresübersicht', 'Year overview')}</h2><div class="row between zi-nav"><button type="button" data-act="oprev"${+oy <= first ? ' disabled' : ''} aria-label="${L('Jahr zurück', 'Previous year')}">‹</button><b>${oy}</b><button type="button" data-act="onext"${oy >= yr ? ' disabled' : ''} aria-label="${L('Jahr vor', 'Next year')}">›</button></div>
+      <table class="gw-yr gw-ov"><tbody><tr class="sum"><td>${L('Gesamt', 'Total')}</td><td class="gw-yb"><span><i style="width:${all.pct || 0}%"></i></span></td><td>${pc(all.pct)}</td></tr>${ov.map(z => `<tr><td><a href="#ziele/gewohnheiten/${h(z.x.id)}">${h(z.x.name)}</a></td><td class="gw-yb"><span><i style="width:${z.pct || 0}%"></i></span></td><td>${pc(z.pct)}</td></tr>`).join('')}</tbody></table><p class="small muted">${L('Gesamt = alle erledigten Tage geteilt durch alle fälligen Tage.', 'Total = all days done divided by all due days.')}</p></section>` : ''}
     <p><button type="button" class="primary" data-act="new">+ ${L('Gewohnheit', 'Habit')}</button></p>
     ${old.length ? `<details data-g="h-old"><summary>${L(`Archiv (${old.length})`, `Archive (${old.length})`)}</summary>${old.map(x => `<p><a href="#ziele/gewohnheiten/${h(x.id)}">${h(x.name)}</a> <span class="muted small">${h(x.from.slice(0, 4))}${x.to && x.to.slice(0, 4) !== x.from.slice(0, 4) ? '–' + h(x.to.slice(0, 4)) : ''}</span></p>`).join('')}</details>` : ''}`);
   if (!p) return;
-  view._click = (e, act) => { if (act === 'new') return habitForm(p, null); if (act === 'link') return linkForm(hs.filter(x => sug.includes(x) || (!x.prev && plain(x.name) !== x.name))); const c = e.target.closest('[data-h]'); if (c) markForm(c.dataset.h, c.dataset.d); };
+  view._click = (e, act) => { if (act === 'oprev' || act === 'onext') { ovY = String(+oy + (act === 'oprev' ? -1 : 1)); return habitsView(view); } if (act === 'new') return habitForm(p, null); if (act === 'link') return linkForm(hs.filter(x => sug.includes(x) || (!x.prev && plain(x.name) !== x.name))); const c = e.target.closest('[data-h]'); if (c) markForm(c.dataset.h, c.dataset.d); };
 }
 function habitView(view, x) {
   const t = today(); if (calFor !== x.id) { calFor = x.id; calM = (x.to || t).slice(0, 7); } const y = calM.slice(0, 4), last = m => iso(new Date(+m.slice(0, 4), +m.slice(5), 0, 12)), fam = family(x), s = stats(x), r = span(fam, calM + '-01', last(calM)), ry = yearOf(fam, y), cur = span(fam, t.slice(0, 7) + '-01', t), yr = (x.to || t).slice(0, 4), cy = yearOf(fam, yr), ys = yearsOf(fam), before = fam.reduce((n, z) => n + (+z.base?.total || 0), 0);
@@ -279,7 +288,7 @@ export function habitForm(p, x) {
 // ---------- Wochenrückblick ----------
 let wkOff = 0;
 export function weekView(view) {
-  const p = me(), t = today(), mo = addD(monday(t), wkOff * 7), ds = Array.from({ length: 7 }, (_, i) => addD(mo, i)), hs = p ? mine(p) : [], r = rate(hs, mo, ds[6]);
+  const p = me(), t = today(), mo = addD(monday(t), wkOff * 7), ds = Array.from({ length: 7 }, (_, i) => addD(mo, i)), hs = p ? mine(p) : [], r = total(hs.map(x => family(x)), mo, ds[6]);
   let bd = 0, bn = 0, good = 0; if (p) { for (const d of ds) for (const b of day(p, d).big || []) { bn++; if (b.d) bd++; } let d = day(p, t).mood ? t : addD(t, -1); while (day(p, d).mood === 'good') { good++; d = addD(d, -1); } }
   const lvl = d => { if (d > t) return 'x'; const q = rate(hs, d, d).pct; return q === null ? 'x' : q >= 80 ? '3' : q >= 40 ? '2' : q > 0 ? '1' : '0'; };
   page(view, L('Wochenrückblick', 'Weekly review'), !p ? '' : `
