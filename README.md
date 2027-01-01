@@ -32,7 +32,7 @@ Nach dem Entsperren erscheint eine Startseite mit **Finanzen** und **Haushalt**.
 ## Ziele
 
 - **5-Punkte-Plan**, **Ziele** (Quartal, Jahr, 3 Jahre), **Monatsplan** und **Checkliste** mit Punktestand, je Person umschaltbar
-- **Heute**: Dankbarkeit, Big 3, Spruch oder Vers, Tagesabschluss und Journal
+- **Heute**: Dankbarkeit, Big 3, täglicher Vers (J. N. Darby oder alte Elberfelder) oder Spruch, Tagesabschluss und Journal
 - **Gewohnheiten**: 7-Tage-Ansicht, Serien, Monat und Jahr, Quote je Kalenderjahr mit Jahresvergleich (Vorgänger aus dem Archiv lassen sich verbinden), **Wochenrückblick** mit Quote und den letzten 12 Wochen (`src/gewohnheiten.js`, Dokumente `habits` und `day-JJJJ`)
 - **Erinnerungen**: Web Push über Supabase, Texte bleiben auf dem Gerät (`src/erinnern.js`, Einrichtung in `ERINNERUNGEN.md`)
 - **Checkliste**: Durchgänge mit Datum und Bewertung je Punkt, Entwicklungskurve, Ziele aus Punkten ableiten (`src/checkliste.js`)

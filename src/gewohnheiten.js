@@ -1,12 +1,13 @@
 // Heute, Gewohnheiten und Wochenrückblick im Bereich „Ziele“.
 // Verschlüsselte Tresor-Dokumente:
-// "habits":   { habits: {id: Gewohnheit}, settings: {quote: {Person-ID: {mode: quote|verse|own|off, own:[Text]}}} }
+// "habits":   { habits: {id: Gewohnheit}, settings: {quote: {Person-ID: {mode: darby|elb|saying|own|off, own:[Text]}}} }
 // "day-JJJJ": { log: {Gewohnheit-ID: {"JJJJ-MM-TT": "d" erledigt | "m" verpasst | "s" übersprungen | Zahl = Menge}}, days: {Person-ID: {"JJJJ-MM-TT": Tag}} }
 // Gewohnheit: { id, p: Person-ID, name, days:[0..6], unit, target, from, to: letzter Tag (nur Archiv), order, archived, remind: [{t: "HH:MM", d:[0..6]}], prev: [IDs der Vorgänger aus früheren Jahren], daysLog: [{to, days}] (früher gültige Wochentage), notes: {"JJJJ-MM-TT": Kommentar}, base: {streak, best, total} } – base = Stand vor "from" (z. B. aus einer anderen App)
 // Tag: { thanks, big: [{t, d}], started, mood: good|ok|hard, note, closed }
 import { app } from './app.js';
 import { h, $, toast, modal, confirmBox } from './ui.js';
 import { newId } from './vault.js';
+import { VERSES } from './verse.js';
 import { L, me, page, loc, dLong, today, pad, weekItems, bindWeek } from './ziele.js';
 
 const Vt = () => app.vault;
@@ -113,15 +114,13 @@ function markForm(id, d) {
 const QUOTES = [['Siebenmal hinfallen, achtmal aufstehen.', 'Fall seven times, stand up eight.'], ['Steter Tropfen höhlt den Stein.', 'Constant dripping wears away the stone.'], ['Auch der längste Weg beginnt mit dem ersten Schritt.', 'Even the longest journey begins with a single step.'],
   ['Morgenstund hat Gold im Mund.', 'The early bird catches the worm.'], ['Was du heute kannst besorgen, das verschiebe nicht auf morgen.', 'Never put off till tomorrow what you can do today.'], ['Übung macht den Meister.', 'Practice makes perfect.'],
   ['In der Ruhe liegt die Kraft.', 'Strength lies in calmness.'], ['Taten sagen mehr als Worte.', 'Actions speak louder than words.'], ['Viele Hände machen der Arbeit bald ein Ende.', 'Many hands make light work.'], ['Rom wurde auch nicht an einem Tag erbaut.', 'Rome was not built in a day.']];
-const VERSES = [['Dies ist der Tag, den der HERR macht; lasset uns freuen und fröhlich darinnen sein. (Psalm 118,24)', 'This is the day which the LORD hath made; we will rejoice and be glad in it. (Psalm 118:24)'], ['Der HERR ist mein Hirte; mir wird nichts mangeln. (Psalm 23,1)', 'The LORD is my shepherd; I shall not want. (Psalm 23:1)'],
-  ['Befiehl dem HERRN deine Wege und hoffe auf ihn; er wird’s wohl machen. (Psalm 37,5)', 'Commit thy way unto the LORD; trust also in him; and he shall bring it to pass. (Psalm 37:5)'], ['Ich vermag alles durch den, der mich mächtig macht, Christus. (Philipper 4,13)', 'I can do all things through Christ which strengtheneth me. (Philippians 4:13)'],
-  ['Alle eure Dinge lasset in der Liebe geschehen! (1. Korinther 16,14)', 'Let all your things be done with charity. (1 Corinthians 16:14)'], ['Laß dich nicht das Böse überwinden, sondern überwinde das Böse mit Gutem. (Römer 12,21)', 'Be not overcome of evil, but overcome evil with good. (Romans 12:21)']];
 let shift = 0;
-const quoteSet = p => ({ mode: 'quote', own: [], ...(doc('habits')?.settings?.quote?.[p.id] || {}) });
+// Früher gespeicherte Werte quote und verse gelten jetzt als Darby-Vers
+const quoteSet = p => { const q = { mode: 'darby', own: [], ...(doc('habits')?.settings?.quote?.[p.id] || {}) }; if (!['elb', 'saying', 'own', 'off'].includes(q.mode)) q.mode = 'darby'; return q; };
 function quote(p) {
   const q = quoteSet(p); if (q.mode === 'off') return '';
-  const list = q.mode === 'own' && q.own.length ? q.own : (q.mode === 'verse' ? VERSES : QUOTES).map(x => L(...x));
-  return list[(Math.floor(at(today()) / 864e5) + shift) % list.length];
+  const list = q.mode === 'own' && q.own.length ? q.own : q.mode === 'saying' || q.mode === 'own' ? QUOTES.map(x => L(...x)) : VERSES.map(x => q.mode === 'elb' ? `${x[3]} (${x[2]})` : `${x[1]} (${x[0]})`);
+  const n = Math.floor(at(today()) / 864e5) + shift; return list[(list.length === VERSES.length ? n * 101 : n) % list.length]; // in Hunderterschritten durch die Bibel, damit sich die Bücher abwechseln
 }
 const MOOD = [['good', 'Guter Tag', 'Good day'], ['ok', 'Mittel', 'So-so'], ['hard', 'Schwerer Tag', 'Hard day']];
 function ring3(big) {
@@ -178,7 +177,7 @@ function closeDay(p) {
 function quoteForm(p) {
   const q = quoteSet(p);
   const m = modal(`<form data-raw id="gwf"><h2>${L('Spruch des Tages', 'Quote of the day')}</h2>
-    ${[['quote', 'Sprichwort', 'Proverb'], ['verse', 'Bibelvers (Luther 1912)', 'Bible verse (King James)'], ['own', 'Eigene Texte', 'My own texts'], ['off', 'Nichts', 'Nothing']].map(([k, de, en]) => `<label class="check"><input type="radio" name="mode" value="${k}"${q.mode === k ? ' checked' : ''}> ${L(de, en)}</label>`).join('')}
+    ${[['darby', 'Bibelvers, J. N. Darby (Englisch)', 'Bible verse, J. N. Darby (English)'], ['elb', 'Bibelvers, alte Elberfelder (Deutsch)', 'Bible verse, old Elberfelder (German)'], ['saying', 'Sprichwort', 'Proverb'], ['own', 'Eigene Texte', 'My own texts'], ['off', 'Nichts', 'Nothing']].map(([k, de, en]) => `<label class="check"><input type="radio" name="mode" value="${k}"${q.mode === k ? ' checked' : ''}> ${L(de, en)}</label>`).join('')}
     <label>${L('Eigene Texte, einer pro Zeile', 'My own texts, one per line')}<textarea name="own" rows="6" maxlength="20000">${h(q.own.join('\n'))}</textarea></label>
     <div class="row"><button class="primary" type="submit">${L('Speichern', 'Save')}</button><button type="button" data-close>${L('Abbrechen', 'Cancel')}</button></div></form>`);
   const f = $('#gwf', m);
