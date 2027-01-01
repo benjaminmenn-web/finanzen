@@ -7,6 +7,7 @@
 import { app } from './app.js';
 import { h, $, toast, modal, confirmBox } from './ui.js';
 import { newId } from './vault.js';
+import * as KD from './kinder.js';
 import { L, me, page, loc, dLong, today, pad, weekItems, bindWeek } from './ziele.js';
 
 const Vt = () => app.vault;
@@ -131,6 +132,7 @@ function ring3(big) {
 export function todayView(view) {
   const p = me(), t = today(), x = p ? day(p, t) : {}, big = x.big || [], dn = big.filter(b => b.d).length, q = p && quote(p), due = p ? mine(p).filter(y => isDue(y, t)) : [];
   page(view, L('Heute', 'Today'), !p ? '' : `<p class="muted gw-date">${h(at(t).toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
+    ${KD.confirmCard()}
     <div class="gw-ring">${ring3(big)}<div><small>${L('Big 3 heute', 'Big 3 today')}</small><b>${dn}<span>/3</span></b><small>${big.length ? (dn === big.length ? L('geschafft', 'done') : L('läuft', 'in progress')) : L('noch nicht gesetzt', 'not set yet')}</small></div></div>
     <button type="button" class="${x.started ? '' : 'primary '}gw-wide" data-act="start">${x.started ? L('Tag bearbeiten', 'Edit the day') : L('Tag beginnen', 'Set the day')}</button>
     ${big.length ? `<section class="hh-rt gv-ph"><div class="hh-rth"><b>Big 3</b></div><ul>${big.map((b, i) => `<li><button class="hh-chk${b.d ? ' on' : ''}" type="button" data-big="${i}" aria-pressed="${!!b.d}"><i></i><span>${h(b.t)}</span></button></li>`).join('')}</ul></section>` : ''}
@@ -140,6 +142,7 @@ export function todayView(view) {
     <p><a class="btn" href="#ziele/journal">${L('Journal: alles, was du geschrieben hast', 'Journal: everything you wrote')} ›</a></p>`);
   if (!p) return;
   view._click = (e, act) => {
+    if (KD.confirmClick(e)) return;
     if (act === 'start') return startDay(p); if (act === 'close') return closeDay(p); if (act === 'quote') return quoteForm(p);
     if (act === 'next') { shift++; return todayView(view); }
     const b = e.target.closest('[data-big]'); if (b) return void saveDay(p, t, z => { const y = z.big?.[+b.dataset.big]; if (y) y.d = !y.d; });
