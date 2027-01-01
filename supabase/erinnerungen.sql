@@ -40,7 +40,7 @@ grant insert (endpoint, tz, times, test), update (endpoint, tz, times, test) on 
 create or replace function public.push_check() returns trigger language plpgsql set search_path = '' as $$
 begin
   perform now() at time zone new.tz;
-  if jsonb_typeof(new.times) <> 'array' or jsonb_array_length(new.times) > 20
+  if jsonb_typeof(new.times) <> 'array' or jsonb_array_length(new.times) > 100
      or exists (select 1 from jsonb_array_elements(new.times) x where coalesce(x->>'t', '') !~ '^([01]\d|2[0-3]):[0-5]\d$' or jsonb_typeof(x->'d') is distinct from 'array')
   then raise exception 'Ungültige Zeiten'; end if;
   if tg_op = 'INSERT' or new.times is distinct from old.times or new.tz is distinct from old.tz then new.last_sent := now(); end if;

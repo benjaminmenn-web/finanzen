@@ -2,7 +2,7 @@
 // Verschlüsselte Tresor-Dokumente:
 // "habits":   { habits: {id: Gewohnheit}, settings: {quote: {Person-ID: {mode: quote|verse|own|off, own:[Text]}}} }
 // "day-JJJJ": { log: {Gewohnheit-ID: {"JJJJ-MM-TT": "d" erledigt | "m" verpasst | "s" übersprungen | Zahl = Menge}}, days: {Person-ID: {"JJJJ-MM-TT": Tag}} }
-// Gewohnheit: { id, p: Person-ID, name, days:[0..6], unit, target, from, to: letzter Tag (nur Archiv), order, archived, remind: "HH:MM" (Erinnerung), notes: {"JJJJ-MM-TT": Kommentar}, base: {streak, best, total} } – base = Stand vor "from" (z. B. aus einer anderen App)
+// Gewohnheit: { id, p: Person-ID, name, days:[0..6], unit, target, from, to: letzter Tag (nur Archiv), order, archived, remind: [{t: "HH:MM", d:[0..6]}], notes: {"JJJJ-MM-TT": Kommentar}, base: {streak, best, total} } – base = Stand vor "from" (z. B. aus einer anderen App)
 // Tag: { thanks, big: [{t, d}], started, mood: good|ok|hard, note, closed }
 import { app } from './app.js';
 import { h, $, toast, modal, confirmBox } from './ui.js';
@@ -55,8 +55,8 @@ export function stats(x, t = today()) {
 }
 // Erinnerungen: Gewohnheiten einer Person mit Uhrzeit, samt letztem erledigtem Tag (nur heute wichtig)
 export const habitsOf = pid => mine({ id: pid });
-export const reminders = pid => habitsOf(pid).filter(x => x.remind).map(x => ({ t: x.remind, d: x.days, to: 'gewohnheiten', on: true, text: x.name, hid: x.id, done: ['done', 'skip'].includes(state(x, today())) ? today() : '' }));
-export const setReminds = map => Vt().mutate('habits', o => { for (const [id, t] of Object.entries(map)) if (o.habits[id]) o.habits[id].remind = t || null; }, () => ({ habits: {}, settings: {} }));
+export const reminders = pid => habitsOf(pid).flatMap(x => (x.remind || []).map(r => ({ x, r }))).map(({ x, r }) => ({ t: r.t, d: r.d, to: 'gewohnheiten', on: true, text: x.name, hid: x.id, done: ['done', 'skip'].includes(state(x, today())) ? today() : '' }));
+export const remText = x => [...(x.remind || [])].sort((a, b) => a.t < b.t ? -1 : 1).map(r => r.t + (r.d.length === x.days.length && r.d.every(g => x.days.includes(g)) ? '' : ` (${daysText({ days: r.d })})`)).join(', ');
 // Quote über Tage: erledigt / fällig (Übersprungenes zählt nicht mit)
 function rate(hs, from, to) {
   const t = today(); let due = 0, done = 0;
@@ -186,7 +186,7 @@ function habitView(view, x) {
   const t = today(); if (calFor !== x.id) { calFor = x.id; calM = (x.to || t).slice(0, 7); } const y = calM.slice(0, 4), last = m => iso(new Date(+m.slice(0, 4), +m.slice(5), 0, 12)), s = stats(x), r = rate([x], calM + '-01', last(calM)), ry = rate([x], y + '-01-01', y + '-12-31'), cur = rate([x], t.slice(0, 7) + '-01', t);
   const cells = m => { const n = +last(m).slice(8); return Array.from({ length: n }, (_, i) => m + '-' + pad(i + 1)); }, mon = (m, o) => at(m + '-15').toLocaleDateString(loc(), o);
   const notes = Object.entries(x.notes || {}).filter(([d]) => d.startsWith(calMode === 'm' ? calM : y)).sort();
-  page(view, h(x.name), `<p class="small"><a href="#ziele/gewohnheiten">‹ ${L('Alle Gewohnheiten', 'All habits')}</a> · <span class="muted">${h(daysText(x))}${x.target ? ` · ${h(x.target)} ${h(x.unit || '')}` : ''}${x.remind ? ` · ${L('Erinnerung', 'reminder')} ${h(x.remind)}` : ''}</span></p>
+  page(view, h(x.name), `<p class="small"><a href="#ziele/gewohnheiten">‹ ${L('Alle Gewohnheiten', 'All habits')}</a> · <span class="muted">${h(daysText(x))}${x.target ? ` · ${h(x.target)} ${h(x.unit || '')}` : ''}${x.remind?.length ? ` · ${L('Erinnerung', 'reminder')} ${h(remText(x))}` : ''}</span></p>
     <div class="kpis card gw-k">${[[s.streak, L('Serie', 'streak')], [s.best, L('beste', 'best')], [cur.pct === null ? '–' : cur.pct + ' %', mon(t.slice(0, 7), { month: 'short' })], [s.total, L('Tage erledigt', 'days done')]].map(([a, b]) => `<div><p class="mid">${a}</p><p class="label">${h(b)}</p></div>`).join('')}</div>
     <div class="seg gv-tabs"><button type="button" data-act="m" class="${calMode === 'm' ? 'on' : ''}">${L('Monat', 'Month')}</button><button type="button" data-act="y" class="${calMode === 'y' ? 'on' : ''}">${L('Jahr', 'Year')}</button></div>
     <div class="row between zi-nav"><button type="button" data-act="prev" aria-label="${L('Zurück', 'Back')}">‹</button><span><b>${calMode === 'm' ? h(mon(calM, { month: 'long', year: 'numeric' })) : y}</b> <span class="muted small">${L(`${(calMode === 'm' ? r : ry).done} von ${(calMode === 'm' ? r : ry).due} fälligen Tagen`, `${(calMode === 'm' ? r : ry).done} of ${(calMode === 'm' ? r : ry).due} due days`)}</span></span><button type="button" data-act="next" aria-label="${L('Vor', 'Next')}">›</button></div>
@@ -200,21 +200,28 @@ function habitView(view, x) {
     const c = e.target.closest('[data-h]'); if (c) markForm(c.dataset.h, c.dataset.d);
   };
 }
-function habitForm(p, x) {
+export function habitForm(p, x) {
   const hs = mine(p), pos = x ? hs.findIndex(y => y.id === x.id) : hs.length, b = x?.base || {};
   const m = modal(`<form data-raw id="gwf"><h2>${x ? L('Gewohnheit bearbeiten', 'Edit habit') : L('Neue Gewohnheit', 'New habit')}</h2>
     <label>${L('Name', 'Name')}<input name="name" required maxlength="80" value="${h(x?.name || '')}"></label>
     <fieldset><legend>${L('An welchen Tagen?', 'On which days?')}</legend><div class="hh-days">${[1, 2, 3, 4, 5, 6, 0].map(g => `<label><input type="checkbox" name="d${g}"${!x || x.days.includes(g) ? ' checked' : ''}><span>${h(wdShort(addD('2026-01-04', g)))}</span></label>`).join('')}</div></fieldset><p></p>
     <div class="g2"><label>${L('Zielmenge (optional)', 'Target amount (optional)')}<input name="target" type="number" inputmode="decimal" min="0" step="any" value="${h(x?.target || '')}"></label><label>${L('Einheit', 'Unit')}<input name="unit" maxlength="20" value="${h(x?.unit || '')}" placeholder="min, km …"></label></div>
     <div class="g2"><label>${L('Beginn', 'Start')}<input name="from" type="date" required max="${today()}" value="${h(x?.from || today())}"></label>${x && !x.archived ? `<label>${L('Position', 'Position')}<select name="pos">${hs.map((_, i) => `<option value="${i}"${i === pos ? ' selected' : ''}>${i + 1}</option>`).join('')}</select></label>` : ''}</div>
-    <label>${L('Erinnerung um (optional)', 'Remind me at (optional)')}<input name="remind" type="time" value="${h(x?.remind || '')}"></label><p class="small muted">${L('Kommt an den gewählten Tagen, auf jedem Gerät, auf dem Erinnerungen eingeschaltet sind.', 'Comes on the chosen days, on every device with reminders switched on.')} <a href="#ziele/erinnern" id="gwr">${L('Erinnerungen öffnen', 'Open reminders')}</a></p>
+    <fieldset><legend>${L('Erinnerungen (optional)', 'Reminders (optional)')}</legend><div id="gwrem"></div><button type="button" id="gwra">+ ${L('Uhrzeit', 'Time')}</button><p class="small muted">${L('Gilt auf jedem Gerät, auf dem Erinnerungen eingeschaltet sind.', 'Applies to every device with reminders switched on.')} <a href="#ziele/erinnern" id="gwr">${L('Erinnerungen öffnen', 'Open reminders')}</a></p></fieldset><p></p>
     <details${b.streak || b.best ? ' open' : ''}><summary>${L('Stand aus einer anderen App übernehmen', 'Carry over from another app')}</summary><div class="g3">${[['streak', 'Serie', 'Streak'], ['best', 'Beste', 'Best'], ['total', 'Tage gesamt', 'Total days']].map(([k, de, en]) => `<label>${L(de, en)}<input name="${k}" type="number" inputmode="numeric" min="0" value="${h(b[k] || '')}"></label>`).join('')}</div><p class="small muted">${L('Stand am Tag vor dem Beginn.', 'As of the day before the start.')}</p></details>
     <div class="row between"><div class="row"><button class="primary" type="submit">${L('Speichern', 'Save')}</button><button type="button" data-close>${L('Abbrechen', 'Cancel')}</button></div>${x ? `<div class="row"><button type="button" id="gwa">${x.archived ? L('Zurückholen', 'Restore') : L('Archivieren', 'Archive')}</button><button type="button" class="danger" id="gwd">${L('Löschen', 'Delete')}</button></div>` : ''}</div></form>`);
   const f = $('#gwf', m); $('#gwr', m).onclick = () => m.close();
+  const rem = structuredClone(x?.remind || []), box = $('#gwrem', m), checked = el => [0, 1, 2, 3, 4, 5, 6].filter(g => el.querySelector(`[data-g="${g}"]`).checked);
+  const readRem = () => box.querySelectorAll('.gw-rem').forEach((el, i) => { rem[i] = { t: $('input[type=time]', el).value, d: checked(el) }; });
+  const drawRem = () => { box.innerHTML = rem.map((r, i) => `<div class="gw-rem"><div class="row between"><input type="time" value="${h(r.t)}" aria-label="${L('Uhrzeit', 'Time')}"><button type="button" class="gv-x" data-rx="${i}" aria-label="${L('Entfernen', 'Remove')}">×</button></div><div class="hh-days">${[1, 2, 3, 4, 5, 6, 0].map(g => `<label><input type="checkbox" data-g="${g}"${r.d.includes(g) ? ' checked' : ''}><span>${h(wdShort(addD('2026-01-04', g)))}</span></label>`).join('')}</div></div>`).join(''); };
+  box.onclick = e => { const b = e.target.closest('[data-rx]'); if (b) { readRem(); rem.splice(+b.dataset.rx, 1); drawRem(); } };
+  $('#gwra', m).onclick = () => { readRem(); rem.push({ t: '', d: [0, 1, 2, 3, 4, 5, 6].filter(g => f['d' + g].checked) }); drawRem(); box.lastElementChild.querySelector('input').focus(); };
+  drawRem();
   f.onsubmit = e => {
     e.preventDefault(); const name = f.name.value.trim(), days = [0, 1, 2, 3, 4, 5, 6].filter(g => f['d' + g].checked); if (!name) return;
     if (!days.length) return toast(L('Bitte mindestens einen Tag wählen.', 'Please choose at least one day.'), 'err');
-    const body = { name, days, target: +f.target.value || null, unit: f.unit.value.trim(), remind: f.remind.value || null, from: f.from.value, base: { streak: +f.streak.value || 0, best: +f.best.value || 0, total: +f.total.value || 0 } }, np = f.pos ? +f.pos.value : null;
+    readRem(); const remind = rem.filter(r => r.t); if (remind.some(r => !r.d.length)) return toast(L('Bitte bei jeder Erinnerung mindestens einen Tag wählen.', 'Please choose at least one day for each reminder.'), 'err');
+    const body = { name, days, target: +f.target.value || null, unit: f.unit.value.trim(), remind, from: f.from.value, base: { streak: +f.streak.value || 0, best: +f.best.value || 0, total: +f.total.value || 0 } }, np = f.pos ? +f.pos.value : null;
     save('habits', o => {
       const hid = x?.id || newId('h'); o.habits[hid] = { ...(o.habits[hid] || { id: hid, p: p.id, order: Object.keys(o.habits).length }), ...body };
       if (np !== null && np !== pos) { const ids = hs.map(y => y.id).filter(y => y !== hid); ids.splice(np, 0, hid); ids.forEach((y, i) => { if (o.habits[y]) o.habits[y].order = i; }); }
