@@ -238,3 +238,4 @@ label:has(>.unit),#cmp label{align-self:end}label.btn{margin:0;color:var(--ink)}
 .zi-tr .tag,.zi-goal .tag{white-space:nowrap}.tag.on{color:var(--pos)}.tag.behind{color:var(--neg)}.zi-goal small{display:block}.zi-wk{list-style:none;margin:0;padding:0}.zi-prog:has(.zi-cur){grid-template-columns:minmax(0,1fr) auto}.zi-cur{display:flex;align-items:center;gap:6px;margin:0}.zi-cur input{width:92px;margin:0;padding:5px 8px}
 .zi-nav{flex-wrap:nowrap}.zi-nav>span{text-align:center}.gv-tabs button{justify-content:center;text-align:center}
 .er input[type=time]{width:auto;margin:0}.er .check{margin:0}.er .hh-days{margin:0 0 12px}
+.er-h{display:flex;align-items:center;gap:12px;justify-content:space-between;color:var(--ink);font-size:16px;margin:0 0 8px}

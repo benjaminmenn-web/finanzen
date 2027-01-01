@@ -364,4 +364,5 @@ function moreView(view) {
 }
 export const NAV = [['heute', 'Heute', 'Today', GW.todayView], ['gewohnheiten', 'Gewohnheiten', 'Habits', GW.habitsView, 'Gewohnh.', 'Habits'], ['ziele', 'Ziele', 'Goals', goalsView], ['woche', 'Wochenrückblick', 'Weekly review', GW.weekView, 'Woche', 'Week'],
   ['plan', '5-Punkte-Plan', '5-point plan', planView], ['monat', 'Monatsplan', 'Monthly plan', monthView], ['check', 'Checkliste', 'Checklist', checkView], ['familie', 'Familie', 'Family', familyView]];
+export { syncReminders } from './erinnern.js';
 export const ROUTES = { ...Object.fromEntries(NAV.map(([k, , , f]) => [k, f])), journal: GW.journalView, mehr: moreView, erinnern: remindView };

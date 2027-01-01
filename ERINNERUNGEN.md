@@ -22,7 +22,8 @@ Der Server erfährt nur Uhrzeiten und Wochentage. Die Texte bleiben auf deinem G
 
 1. Zwei Minuten warten, dann in der App **Ziele > Mehr > Erinnerungen** öffnen.
 2. Uhrzeiten anpassen, **Einschalten** drücken und Benachrichtigungen erlauben.
-3. **Testnachricht** drücken. Sie kommt in etwa einer Minute.
+3. Für einzelne Gewohnheiten die Uhrzeit oben auf derselben Seite oder direkt in der Gewohnheit eintragen.
+4. **Testnachricht** drücken. Sie kommt in etwa einer Minute.
 
 Klappt etwas nicht, steht oben auf der Seite „Erinnerungen“, welcher Schritt noch fehlt.
 

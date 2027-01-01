@@ -2,7 +2,8 @@
 import { app } from './app.js';
 import { h, $, toast } from './ui.js';
 import { device } from './store.js';
-import { L, page } from './ziele.js';
+import { L, page, me } from './ziele.js';
+import { habitsOf, reminders, setReminds } from './gewohnheiten.js';
 
 const TO = [['heute', 'Heute', 'Today'], ['gewohnheiten', 'Gewohnheiten', 'Habits'], ['ziele', 'Ziele', 'Goals'], ['woche', 'Wochenrückblick', 'Weekly review']];
 const ALL = [0, 1, 2, 3, 4, 5, 6];
@@ -35,8 +36,13 @@ async function subscribe(key) {
   if (s && (!have || have.length !== want.length || have.some((b, i) => b !== want[i]))) { await s.unsubscribe(); s = null; }
   return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
 }
-async function store(sub, list, test = false) {
-  const times = list.filter(x => x.on).map(x => ({ t: x.t, d: x.d }));
+// Eine Zeile je Uhrzeit: gleiche Uhrzeiten zusammenfassen
+function compact(list) {
+  const m = new Map(); for (const x of list) if (x.on) m.set(x.t, new Set([...(m.get(x.t) || []), ...x.d]));
+  return [...m].sort(([a], [b]) => a < b ? -1 : 1).map(([t, d]) => ({ t, d: [...d].sort() }));
+}
+async function store(sub, times, test = false) {
+  if (times.length > 20) throw fail(L('Höchstens 20 verschiedene Uhrzeiten sind möglich.', 'At most 20 different times are possible.'));
   const { error } = await sb().from('push_subs').upsert({ endpoint: sub.endpoint, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin', times, test }, { onConflict: 'endpoint' });
   if (error) throw error;
 }
@@ -45,13 +51,27 @@ async function off() {
   if (s) { const { error } = await sb().from('push_subs').delete().eq('endpoint', s.endpoint); if (error) throw error; await s.unsubscribe(); }
 }
 
+// Nach jeder Änderung an Gewohnheiten: Gerätespeicher und, falls sich Uhrzeiten geändert haben, den Server nachziehen
+let chain = Promise.resolve();
+export const syncReminders = () => (chain = chain.then(async () => {
+  const c = await device.get('push'); if (!c?.active || app.store.kind !== 'supabase') return;
+  const who = c.who || me()?.id; if (!who) return;
+  const habits = reminders(who), times = compact([...c.list, ...habits]), sent = JSON.stringify(times);
+  if (JSON.stringify(habits) !== JSON.stringify(c.habits) || who !== c.who) await device.set('push', { ...c, who, habits });
+  if (sent === c.sent) return;
+  const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription(); if (!sub) return;
+  await store(sub, times); await device.set('push', { ...c, who, habits, sent });
+}).catch(e => console.error(e)));
+
 export async function remindView(view) {
+  await chain; const p = me(), hs = p ? habitsOf(p.id) : [], ht = Object.fromEntries(hs.map(x => [x.id, x.remind || '']));
   const c = await device.get('push') || {}, list = structuredClone(c.list || start()); let st = null, busy = false;
-  const read = () => view.querySelectorAll('[data-r]').forEach((el, i) => { const x = list[i], q = n => el.querySelector(`[name=${n}]`); Object.assign(x, { on: q('on').checked, t: q('t').value || x.t, text: q('text').value.trim(), to: q('to').value, d: ALL.filter(g => q('d' + g).checked) }); });
+  const read = () => { view.querySelectorAll('[data-hr]').forEach(el => { ht[el.dataset.hr] = el.value; }); view.querySelectorAll('[data-r]').forEach((el, i) => { const x = list[i], q = n => el.querySelector(`[name=${n}]`); Object.assign(x, { on: q('on').checked, t: q('t').value || x.t, text: q('text').value.trim(), to: q('to').value, d: ALL.filter(g => q('d' + g).checked) }); }); };
   const wd = g => new Date(2026, 0, 4 + g, 12).toLocaleDateString(L('de-DE', 'en-GB'), { weekday: 'short' }).slice(0, 2);
   const draw = () => {
     page(view, L('Erinnerungen', 'Reminders'), `<p class="small"><a href="#ziele/mehr">‹ ${L('Mehr', 'More')}</a></p>
       <p class="note" id="ers">${!st ? L('Wird geprüft …', 'Checking …') : st.why ? h(st.why) : c.active ? L('Auf diesem Gerät eingeschaltet.', 'On for this device.') : L('Auf diesem Gerät noch ausgeschaltet.', 'Still off for this device.')}</p>
+      ${hs.length ? `<section class="card er"><h2>${L('Pro Gewohnheit', 'Per habit')}</h2>${hs.map(x => `<label class="er-h"><span>${h(x.name)}</span><input type="time" data-hr="${h(x.id)}" value="${h(ht[x.id])}"></label>`).join('')}<p class="small muted">${L('Leer bedeutet keine Erinnerung. Die Wochentage kommen aus der Gewohnheit.', 'Empty means no reminder. The weekdays come from the habit.')}</p></section>` : ''}
       ${list.map((x, i) => `<section class="card er" data-r="${i}"><div class="row between"><label class="check"><input type="checkbox" name="on"${x.on ? ' checked' : ''}> ${L('An', 'On')}</label><input type="time" name="t" required value="${h(x.t)}" aria-label="${L('Uhrzeit', 'Time')}"><button type="button" class="gv-x" data-del="${i}" aria-label="${L('Entfernen', 'Remove')}">×</button></div>
         <label>${L('Text', 'Text')}<input name="text" maxlength="80" value="${h(x.text)}"></label><div class="hh-days">${[1, 2, 3, 4, 5, 6, 0].map(g => `<label><input type="checkbox" name="d${g}"${x.d.includes(g) ? ' checked' : ''}><span>${h(wd(g))}</span></label>`).join('')}</div>
         <label>${L('Öffnet', 'Opens')}<select name="to">${TO.map(([k, de, en]) => `<option value="${k}"${k === x.to ? ' selected' : ''}>${L(de, en)}</option>`).join('')}</select></label></section>`).join('')}
@@ -68,10 +88,12 @@ export async function remindView(view) {
     if (!['save', 'test', 'off'].includes(act)) return;
     busy = true;
     try {
-      if (act === 'off') { await off(); await put({ list, active: false, test: 0 }); toast(L('Erinnerungen ausgeschaltet', 'Reminders switched off')); }
+      if (act === 'off') { await off(); await put({ list, active: false, test: 0, sent: '' }); toast(L('Erinnerungen ausgeschaltet', 'Reminders switched off')); }
       else {
         if (list.some(x => x.on && !x.d.length)) throw fail(L('Bitte bei jeder Erinnerung mindestens einen Tag wählen.', 'Please choose at least one day for each reminder.'));
-        const sub = await subscribe(st.key); await put({ list, test: act === 'test' ? Date.now() : 0 }); await store(sub, list, act === 'test'); await put({ active: true });
+        const sub = await subscribe(st.key); if (hs.some(x => (x.remind || '') !== ht[x.id])) await setReminds(ht);
+        const habits = p ? reminders(p.id) : [], times = compact([...list, ...habits]);
+        await put({ list, habits, who: p?.id, test: act === 'test' ? Date.now() : 0 }); await store(sub, times, act === 'test'); await put({ active: true, sent: JSON.stringify(times) });
         toast(act === 'test' ? L('Die Testnachricht kommt in etwa einer Minute.', 'The test message arrives in about a minute.') : L('Erinnerungen gespeichert', 'Reminders saved'));
       }
     } catch (x) { if (!x.shown) console.error(x); toast(x.message, 'err'); } finally { busy = false; }

@@ -220,8 +220,8 @@ async function openVault(dek) {
 // ---------- Rahmen & Navigation ----------
 export function shell() {
   app.section = null;
-  window.onhashchange = route; route();
-  app.vault.on(() => { clearTimeout(app._rt); app._rt = setTimeout(() => { if (!document.querySelector('dialog')) route(true); }, 50); });
+  window.onhashchange = route; route(); app._rs = setTimeout(() => ZI.syncReminders(), 3000);
+  app.vault.on(() => { clearTimeout(app._rs); app._rs = setTimeout(() => ZI.syncReminders(), 800); clearTimeout(app._rt); app._rt = setTimeout(() => { if (!document.querySelector('dialog')) route(true); }, 50); });
 }
 const HOUSE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
 const foot = () => `<p class="small muted who">${h(app.user.email || '')}<br><a href="#" id="lockBtn">${L('Sperren', 'Lock')}</a> · <a href="#" id="langBtn" data-raw>${lang() === 'en' ? 'Deutsch' : 'English'}</a></p>`;
