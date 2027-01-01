@@ -2,7 +2,7 @@
 // Alles liegt verschlüsselt im Tresor-Dokument "goals" – im Code stehen bewusst keine persönlichen Inhalte.
 // { people: {id: Person}, checklist: [{id, group, text}], lists: {id: Liste} }
 // Person: { id, name, order, mission, ultimate, values:[Text], reviewed: "JJJJ-MM-TT",
-//           plan:[{id, a, text, done}], goals:[{id, a, h: q|y|y3|y5|y10, y: Jahr, q: Quartal, text, why, p: 0..100, target, cur, unit}], weeks:[{id, w: "JJJJ-Wnn", text, done}], months:[{id, m: "JJJJ-MM", a, text, done}], check:{Punkt-ID: "JJJJ-MM-TT"} }
+//           plan:[{id, a, text, done}], goals:[{id, a, h: q|y|y3|y5|y10, y: Jahr, q: Quartal, text, why, p: 0..100, target, cur, unit}], weeks:[{id, w: "JJJJ-Wnn", text, done}], months:[{id, m: "JJJJ-MM", a, text, done}], check:{Punkt-ID: "JJJJ-MM-TT"}, reviews: siehe checkliste.js }; ein Ziel aus der Checkliste trägt from: Punkt-ID
 // Liste (z. B. Entwicklungsplan eines Kindes): { id, name, order, kind: child|project, note, items:[{id, g: Gruppe, text, note, s: open|started|done}] }
 // Die Oberfläche ist zweisprachig (lang()), deshalb data-raw.
 import { app } from './app.js';
@@ -12,6 +12,7 @@ import { device } from './store.js';
 import { newId } from './vault.js';
 import * as GW from './gewohnheiten.js';
 import { remindView } from './erinnern.js';
+import { checkView, checkSummary } from './checkliste.js';
 
 export const L = (de, en) => lang() === 'en' ? en : de;
 const Vt = () => app.vault;
@@ -42,7 +43,7 @@ function save(fn) {
     .catch(e => { console.error(e); toast(L('Speichern fehlgeschlagen: ', 'Could not save: ') + e.message, 'err'); Vt().emit('goals'); });
   return queue;
 }
-const saveP = (id, fn) => save(o => { const p = o.people[id]; if (!p) return false; return fn(p, o); });
+export const saveP = (id, fn) => save(o => { const p = o.people[id]; if (!p) return false; return fn(p, o); });
 const saveL = (id, fn) => save(o => { const l = o.lists[id]; if (!l) return false; return fn(l, o); });
 
 // ---------- Wessen Plan? (je Gerät gemerkt) ----------
@@ -56,14 +57,14 @@ export const me = () => people().find(p => p.id === who) || people()[0] || null;
 
 export function summary() {
   const p = me(); if (!p) return L('5-Punkte-Plan, Ziele, Checkliste', '5-point plan, goals, checklist');
-  const open = (p.plan || []).filter(x => !x.done).length, c = D().checklist.length, n = D().checklist.filter(x => p.check?.[x.id]).length;
-  return `${p.name} · ${L(`${open} offene Punkte im Plan`, `${open} open points in the plan`)}${c ? ` · ${L('Checkliste', 'checklist')} ${n}/${c}` : ''}`;
+  const open = (p.plan || []).filter(x => !x.done).length, c = checkSummary(p);
+  return `${p.name} · ${L(`${open} offene Punkte im Plan`, `${open} open points in the plan`)}${c ? ` · ${c}` : ''}`;
 }
 
 // ---------- Gemeinsamer Rahmen ----------
 let year = new Date().getFullYear(), month = today().slice(0, 7), focusAfter = null;
 const opened = new Map(); // auf-/zugeklappte Gruppen über das Neuzeichnen hinweg merken
-const isOpen = (k, def) => opened.has(k) ? opened.get(k) : def;
+export const isOpen = (k, def) => opened.has(k) ? opened.get(k) : def;
 
 export function page(view, title, body, { person = true } = {}) {
   const ps = people(), p = me();
@@ -134,7 +135,7 @@ function planView(view) {
 
 // ---------- Ziele ----------
 const inYear = (g, y) => y <= g.y && y > g.y - span(g.h); // Mehrjahresziele tragen das Zieljahr
-const prog = g => +g.target > 0 ? Math.min(100, Math.round((+g.cur || 0) / g.target * 100)) : (+g.p || 0);
+export const prog = g => +g.target > 0 ? Math.min(100, Math.round((+g.cur || 0) / g.target * 100)) : (+g.p || 0);
 // Im Plan? Fortschritt gegen die verstrichene Zeit, mit 10 Punkten Spielraum
 function track(g) {
   if (prog(g) >= 100) return 'done';
@@ -186,8 +187,8 @@ function goalsView(view) {
     view._week(e);
   };
 }
-function goalForm(p, g) {
-  const d = modal(`<form data-raw id="zif"><h2>${g.id ? L('Ziel bearbeiten', 'Edit goal') : L('Neues Ziel', 'New goal')}</h2>
+export function goalForm(p, g) {
+  const d = modal(`<form data-raw id="zif"><h2>${g.id ? L('Ziel bearbeiten', 'Edit goal') : L('Neues Ziel', 'New goal')}</h2>${g.hint ? `<p class="note small">${h(g.hint)}</p>` : ''}
     <label>${L('Ziel (messbar und mit Termin)', 'Goal (measurable, with a date)')}<textarea name="text" rows="3" required maxlength="600">${h(g.text)}</textarea></label>
     <div class="g2"><label>${L('Bereich', 'Area')}<select name="a">${AREAS.map(([k]) => opt(k, g.a, aName(k))).join('')}</select></label>
     <label>${L('Zeitraum', 'Period')}<select name="h">${HORIZON.map(([k, de, en]) => opt(k, g.h, L(de, en))).join('')}</select></label></div>
@@ -202,7 +203,7 @@ function goalForm(p, g) {
   f.onsubmit = e => {
     e.preventDefault(); const text = f.text.value.trim(); if (!text) return;
     const b = { text, a: f.a.value, h: f.h.value, y: +f.y.value, q: f.h.value === 'q' ? +f.q.value || null : null, target: +f.target.value || null, unit: f.unit.value.trim(), why: f.why.value.trim() };
-    saveP(p.id, q => { if (g.id) patch(q.goals, g.id, b); else (q.goals ||= []).push({ id: newId('g'), p: 0, ...b }); }); d.close();
+    saveP(p.id, q => { if (g.id) patch(q.goals, g.id, b); else (q.goals ||= []).push({ id: newId('g'), p: 0, ...(g.from ? { from: g.from } : {}), ...b }); }); d.close();
   };
   $('#zidel', d)?.addEventListener('click', () => { saveP(p.id, q => { q.goals = q.goals.filter(y => y.id !== g.id); }); d.close(); });
 }
@@ -234,16 +235,6 @@ function monthView(view) {
     const x = xs.find(y => y.id === e.target.closest('[data-edit]')?.dataset.edit);
     if (x) itemForm(x, [...AREAS, KSS], b => saveP(p.id, q => patch(q.months, x.id, b)), () => saveP(p.id, q => { q.months = q.months.filter(y => y.id !== x.id); }));
   };
-}
-
-// ---------- Checkliste ----------
-function checkView(view) {
-  const p = me(), cl = D().checklist || [], c = p?.check || {}, n = cl.filter(x => c[x.id]).length, groups = [...new Set(cl.map(x => x.group))];
-  page(view, L('Checkliste', 'Checklist'), !p ? '' : !cl.length ? `<div class="note"><p>${L('Die Checkliste kommt aus der Importdatei.', 'The checklist comes from the import file.')}</p></div>` : `
-    <section class="card row between"><div><p class="label">${L('Punktestand', 'Score')}</p><p class="big">${n} <span class="muted small">${L('von', 'of')} ${cl.length}</span></p></div><span class="hh-bar zi-score"><span style="width:${Math.round(n / cl.length * 100)}%"></span></span></section>
-    ${groups.map((g, i) => { const xs = cl.filter(x => x.group === g), dn = xs.filter(x => c[x.id]).length; return `<details class="card zi-grp" data-g="c-${i}"${isOpen('c-' + i, i === 0) ? ' open' : ''}><summary><b>${h(g)}</b><span class="muted small">${dn}/${xs.length}</span></summary>${xs.map(x => check(x.id, c[x.id], x.text, c[x.id] ? L('erledigt am ', 'done on ') + dLong(c[x.id]) : '')).join('')}</details>`; }).join('')}`);
-  if (!p) return;
-  view._click = e => { const id = e.target.closest('[data-chk]')?.dataset.chk; if (id) saveP(p.id, q => { q.check ||= {}; if (q.check[id]) delete q.check[id]; else q.check[id] = today(); }); };
 }
 
 // ---------- Familie: Entwicklungspläne und Projekte ----------
