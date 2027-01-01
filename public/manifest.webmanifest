@@ -1,6 +1,6 @@
 {
- "name": "Finanzen",
- "short_name": "Finanzen",
+ "name": "Homebase",
+ "short_name": "Homebase",
  "start_url": "./",
  "scope": "./",
  "display": "standalone",

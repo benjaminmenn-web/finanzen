@@ -549,7 +549,7 @@ export function belege(view) {
   const withDocs = Vt().sortedTx().filter(t => t.docs?.length && m.txInScope(t)).slice(0, 200);
   const inbox = m.meta.inbox || [];
   view.innerHTML = `<h1>Belege</h1>
-  <section class="card"><h2>Eingang</h2><p>Belege hier sammeln (PDF aus Händler-Apps, Fotos von Kassenbons). Am Handy geht es auch direkt aus der Händler-App: <b>Teilen → Finanzen</b>. Die App liest Betrag und Datum aus und hängt den Beleg automatisch an die passende Buchung. Was noch nicht passt, wartet hier – zum Beispiel bis der Kontoauszug importiert ist.</p>
+  <section class="card"><h2>Eingang</h2><p>Belege hier sammeln (PDF aus Händler-Apps, Fotos von Kassenbons). Am Handy geht es auch direkt aus der Händler-App: <b>Teilen → Homebase</b>. Die App liest Betrag und Datum aus und hängt den Beleg automatisch an die passende Buchung. Was noch nicht passt, wartet hier – zum Beispiel bis der Kontoauszug importiert ist.</p>
     <label class="btn primary">Belege hinzufügen<input type="file" id="bf" accept="image/*,application/pdf" multiple hidden></label>
     <div id="inb">${inbox.length ? `<table class="tx stack"><thead><tr><th>Beleg</th><th>Erkannt</th><th></th></tr></thead><tbody>${inbox.map((x, i) => `<tr><td><a href="#" data-open="${i}">${h(x.file.name)}</a><div class="small muted">${dDE(x.file.at.slice(0, 10))}</div></td>
       <td>${x.ai && x.ai.total ? `${dDE(x.ai.date)} · ${h(x.ai.merchant || '')} · ${eur(x.ai.total)}` : '<span class="muted">nicht erkannt</span>'}</td>

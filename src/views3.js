@@ -59,7 +59,7 @@ export function showRecovery(text, first) {
     $('#ok', d).onchange = e => { $('#go', d).disabled = !e.target.checked; };
     $('#go', d).onclick = () => d.close();
     $('#cp', d).onclick = async () => { try { await navigator.clipboard.writeText(text); toast('Kopiert'); } catch { toast('Kopieren nicht möglich', 'err'); } };
-    $('#pr', d).onclick = () => { const w = window.open('', '_blank'); if (!w) return toast('Popup blockiert', 'err'); w.document.write(`<title>Wiederherstellungsschlüssel</title><body style="font:16px system-ui;padding:40px"><h1>Finanzen – Wiederherstellungsschlüssel</h1><p>Erstellt am ${new Date().toLocaleDateString('de-DE')}</p><p style="font:600 22px ui-monospace,monospace;letter-spacing:1px;word-break:break-all">${h(text)}</p><p>Damit lassen sich die verschlüsselten Finanzdaten öffnen, wenn die Passphrase vergessen wurde. Sicher aufbewahren.</p></body>`); w.document.close(); w.print(); };
+    $('#pr', d).onclick = () => { const w = window.open('', '_blank'); if (!w) return toast('Popup blockiert', 'err'); w.document.write(`<title>Wiederherstellungsschlüssel</title><body style="font:16px system-ui;padding:40px"><h1>Homebase – Wiederherstellungsschlüssel</h1><p>Erstellt am ${new Date().toLocaleDateString('de-DE')}</p><p style="font:600 22px ui-monospace,monospace;letter-spacing:1px;word-break:break-all">${h(text)}</p><p>Damit lassen sich die verschlüsselten Finanzdaten öffnen, wenn die Passphrase vergessen wurde. Sicher aufbewahren.</p></body>`); w.document.close(); w.print(); };
   });
 }
 

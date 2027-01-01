@@ -1,6 +1,6 @@
-# Finanzen – private Finanz-App (Nachfolger von MoneyPlan)
+# Homebase – private App für zuhause (Nachfolger von MoneyPlan)
 
-Eigene Web-App für die privaten Finanzen. Läuft im Browser am PC und auf dem Handy (als App installierbar),
+Eigene Web-App für Finanzen, Haushalt, Besuch und Ziele. Läuft im Browser am PC und auf dem Handy (als App installierbar),
 ohne Claude und ohne Firmenkonto. Alle Daten werden **im Browser verschlüsselt**, bevor sie gespeichert werden.
 
 ## Was sie kann

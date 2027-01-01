@@ -44,7 +44,7 @@ async function boot() {
 
 function loginScreen(msg = '') {
   root().innerHTML = `<main class="gate"><section class="card">
-    <h1>Finanzen</h1><p class="muted">Anmelden bei deinem eigenen Speicher.</p>
+    <h1>Homebase</h1><p class="muted">Anmelden bei deinem eigenen Speicher.</p>
     ${msg ? `<p class="note">${h(msg)}</p>` : ''}
     <form id="lf"><label>E-Mail<input type="email" name="email" autocomplete="username" required></label>
     <label>Passwort<input type="password" name="pw" autocomplete="current-password" required minlength="8"></label>

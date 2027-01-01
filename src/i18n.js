@@ -141,7 +141,7 @@ const D = {
   // Belege
   'Belege hinzufügen': 'Add receipts', 'Buchungen mit Beleg': 'Transactions with receipt', 'zuordnen': 'assign', 'neue Buchung': 'new transaction', 'nicht erkannt': 'not recognised', 'Beleg zuordnen': 'Assign receipt', 'Beleg löschen?': 'Delete receipt?', 'Erkannt': 'Recognised',
   'Belege hier sammeln (PDF aus Händler-Apps, Fotos von Kassenbons). Am Handy geht es auch direkt aus der Händler-App:': 'Collect receipts here (PDFs from store apps, photos of paper receipts). On your phone you can also share directly from the store app:',
-  'Teilen → Finanzen': 'Share → Finances',
+  'Teilen → Homebase': 'Share → Homebase',
   '. Die App liest Betrag und Datum aus und hängt den Beleg automatisch an die passende Buchung. Was noch nicht passt, wartet hier – zum Beispiel bis der Kontoauszug importiert ist.': '. The app reads amount and date and attaches the receipt to the matching transaction automatically. Anything without a match waits here – for example until the bank statement is imported.',
   // Einstellungen
   'Backup': 'Backup', 'Backups sind': 'Backups are', 'verschlüsselt': 'encrypted', '– du kannst sie bedenkenlos in OneDrive ablegen. Zum Öffnen brauchst du deine Passphrase (bzw. den Wiederherstellungsschlüssel).': '– you can safely keep them in OneDrive. To open them you need your passphrase (or the recovery key).',
@@ -251,7 +251,7 @@ function walk(root) {
 export function startI18n() {
   document.documentElement.lang = lang();
   if (lang() !== 'en') return;
-  document.title = 'Finances';
+  document.title = 'Homebase';
   walk(document.body);
   new MutationObserver(ms => { for (const m of ms) { if (m.type === 'characterData') walk(m.target); else m.addedNodes.forEach(walk); } })
     .observe(document.body, { childList: true, subtree: true, characterData: true });

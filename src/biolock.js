@@ -38,8 +38,8 @@ async function assertion(id) {
 //    Android legt ihn dann fest im Gerät ab, ohne Passwort-Manager wie Samsung Pass oder Google.
 export async function register(uid, email) {
   const cred = await navigator.credentials.create({ publicKey: {
-    rp: { name: 'Finanzen', id: location.hostname },
-    user: { id: te.encode(String(uid)).slice(0, 64), name: email || 'Finanzen', displayName: email || 'Finanzen' },
+    rp: { name: 'Homebase', id: location.hostname },
+    user: { id: te.encode(String(uid)).slice(0, 64), name: email || 'Homebase', displayName: email || 'Homebase' },
     challenge: rnd(32), timeout: 120000,
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
     authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'discouraged', requireResidentKey: false, userVerification: 'required' },
