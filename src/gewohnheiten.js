@@ -2,7 +2,7 @@
 // Verschlüsselte Tresor-Dokumente:
 // "habits":   { habits: {id: Gewohnheit}, settings: {quote: {Person-ID: {mode: quote|verse|own|off, own:[Text]}}} }
 // "day-JJJJ": { log: {Gewohnheit-ID: {"JJJJ-MM-TT": "d" erledigt | "m" verpasst | "s" übersprungen | Zahl = Menge}}, days: {Person-ID: {"JJJJ-MM-TT": Tag}} }
-// Gewohnheit: { id, p: Person-ID, name, days:[0..6], unit, target, from, to: letzter Tag (nur Archiv), order, archived, remind: [{t: "HH:MM", d:[0..6]}], notes: {"JJJJ-MM-TT": Kommentar}, base: {streak, best, total} } – base = Stand vor "from" (z. B. aus einer anderen App)
+// Gewohnheit: { id, p: Person-ID, name, days:[0..6], unit, target, from, to: letzter Tag (nur Archiv), order, archived, remind: [{t: "HH:MM", d:[0..6]}], prev: [IDs der Vorgänger aus früheren Jahren], daysLog: [{to, days}] (früher gültige Wochentage), notes: {"JJJJ-MM-TT": Kommentar}, base: {streak, best, total} } – base = Stand vor "from" (z. B. aus einer anderen App)
 // Tag: { thanks, big: [{t, d}], started, mood: good|ok|hard, note, closed }
 import { app } from './app.js';
 import { h, $, toast, modal, confirmBox } from './ui.js';
@@ -37,7 +37,8 @@ const saveDay = (p, d, fn) => save('day-' + d.slice(0, 4), o => { const x = ((o.
 const setVal = (id, d, v) => save('day-' + d.slice(0, 4), o => { const l = ((o.log ||= {})[id] ||= {}); if (v == null) delete l[d]; else l[d] = v; });
 
 // ---------- Auswertung ----------
-const isDue = (x, d) => d >= x.from && (!x.to || d <= x.to) && (x.days || []).includes(wd(d));
+const daysAt = (x, d) => (x.daysLog || []).find(z => d <= z.to)?.days || x.days || []; // daysLog ist aufsteigend sortiert
+const isDue = (x, d) => d >= x.from && (!x.to || d <= x.to) && daysAt(x, d).includes(wd(d));
 export const state = (x, d) => { // done | amount | miss | skip | open | off
   const v = val(x.id, d);
   if (v === 'd') return 'done'; if (v === 'm') return 'miss'; if (v === 's') return 'skip';
@@ -57,6 +58,30 @@ export function stats(x, t = today()) {
 export const habitsOf = pid => mine({ id: pid });
 export const reminders = pid => habitsOf(pid).flatMap(x => (x.remind || []).map(r => ({ x, r }))).map(({ x, r }) => ({ t: r.t, d: r.d, to: 'gewohnheiten', on: true, text: x.name, hid: x.id, done: ['done', 'skip'].includes(state(x, today())) ? today() : '' }));
 export const remText = x => [...(x.remind || [])].sort((a, b) => a.t < b.t ? -1 : 1).map(r => r.t + (r.d.length === x.days.length && r.d.every(g => x.days.includes(g)) ? '' : ` (${daysText({ days: r.d })})`)).join(', ');
+// Eine Gewohnheit samt verbundenen Vorgängern. Deren Verlauf bleibt unverändert, es gibt nur den Verweis.
+function family(x, seen = new Set()) {
+  if (!x || seen.has(x.id)) return []; seen.add(x.id);
+  return [x, ...(x.prev || []).flatMap(id => family(allHabits().find(y => y.id === id), seen))];
+}
+const pick = (fam, d) => fam.find(y => val(y.id, d) != null) || fam.find(y => d >= y.from && (!y.to || d <= y.to)) || fam[0];
+// Auswertung eines Zeitraums über alle Vorgänger. Vergangene Monate ganz ohne Eintrag zählen nicht, heute zählt erst mit Eintrag.
+function span(fam, from, to) {
+  const t = today(), used = new Map(); let due = 0, done = 0, run = 0, best = 0;
+  for (let d = from; d <= to && d <= t; d = addD(d, 1)) {
+    const m = d.slice(0, 7); if (!used.has(m)) used.set(m, m === t.slice(0, 7) || Array.from({ length: 31 }, (_, i) => m + '-' + pad(i + 1)).some(z => fam.some(y => val(y.id, z) != null)));
+    if (!used.get(m)) { run = 0; continue; }
+    const s = state(pick(fam, d), d);
+    if (s === 'done') { due++; done++; run++; if (run > best) best = run; } else if (s === 'miss' || s === 'amount' || (s === 'open' && d < t)) { due++; run = 0; }
+  }
+  return { due, done, best, pct: due ? Math.round(done / due * 100) : null };
+}
+const yearOf = (fam, y) => span(fam, y + '-01-01', y + '-12-31');
+function yearsOf(fam) { const a = Math.min(...fam.map(y => +y.from.slice(0, 4))), b = Math.max(...fam.map(y => +(y.to || today()).slice(0, 4))); return Array.from({ length: b - a + 1 }, (_, i) => String(b - i)).map(y => ({ y, ...yearOf(fam, y) })).filter(z => z.due || z.y === today().slice(0, 4)); }
+// Gleicher Name bis auf Jahreszahl, Artikel und Mehrzahl
+const plain = n => n.replace(/\b(19|20)\d\d\b/g, '').replace(/\s+/g, ' ').trim();
+const nameKey = n => plain(n).toLowerCase().split(/[^\p{L}\d]+/u).filter(w => w && !/^(a|an|the|der|die|das|ein|eine|einen)$/.test(w)).map(w => w.replace(/s$/, '')).join(' ');
+const linked = () => new Set(allHabits().flatMap(x => x.prev || []));
+const suggest = x => { const no = linked(); return x.prev ? [] : allHabits().filter(y => y.p === x.p && y.id !== x.id && y.archived && !no.has(y.id) && y.from < x.from && nameKey(y.name) === nameKey(x.name)); };
 // Quote über Tage: erledigt / fällig (Übersprungenes zählt nicht mit)
 function rate(hs, from, to) {
   const t = today(); let due = 0, done = 0;
@@ -172,32 +197,50 @@ export function journalView(view) {
 let calM = null, calFor = null, calMode = 'm';
 export function habitsView(view, [id] = []) {
   const p = me(), one = id && allHabits().find(x => x.id === id); if (p && one) return habitView(view, one);
-  const t = today(), hs = p ? mine(p) : [], old = p ? allHabits().filter(x => x.p === p.id && x.archived) : [], ds = Array.from({ length: 7 }, (_, i) => addD(t, i - 6));
+  const t = today(), hs = p ? mine(p) : [], old = p ? allHabits().filter(x => x.p === p.id && x.archived && !linked().has(x.id)) : [], sug = hs.filter(x => suggest(x).length), yr = t.slice(0, 4), ds = Array.from({ length: 7 }, (_, i) => addD(t, i - 6));
   page(view, L('Gewohnheiten', 'Habits'), !p ? '' : `<p class="muted small">${L('Woche', 'Week')} ${+weekKey(t).slice(6)} · ${L('letzte 7 Tage', 'last 7 days')}</p>
+    ${sug.length ? `<div class="note"><p>${L('Im Archiv liegen Vorgänger aus früheren Jahren. Verbinde sie, dann siehst du alle Jahre im Vergleich.', 'Your archive has predecessors from earlier years. Connect them to compare all years.')}</p><button type="button" data-act="link">${L('Vorjahre verbinden', 'Connect earlier years')}</button></div>` : ''}
     ${hs.length ? `<div class="gw-7 gw-head">${ds.map(d => `<span class="${d === t ? 'now' : ''}">${h(wdShort(d))}<b>${+d.slice(8)}</b></span>`).join('')}</div>
-      ${hs.map(x => `<section class="gw-row"><a href="#ziele/gewohnheiten/${h(x.id)}"><b>${h(x.name)}</b>${flame(stats(x).streak)}</a><div class="gw-7">${ds.map(d => dot(x, d, wdShort(d))).join('')}</div></section>`).join('')}${legendHtml()}`
+      ${hs.map(x => `<section class="gw-row"><a href="#ziele/gewohnheiten/${h(x.id)}"><b>${h(x.name)}</b>${flame(stats(x).streak)}${(v => v === null ? '' : `<span class="gw-pc muted small">${yr}: ${v} %</span>`)(yearOf(family(x), yr).pct)}</a><div class="gw-7">${ds.map(d => dot(x, d, wdShort(d))).join('')}</div></section>`).join('')}${legendHtml()}`
       : `<p class="note">${L('Noch keine Gewohnheiten.', 'No habits yet.')}</p>`}
     <p><button type="button" class="primary" data-act="new">+ ${L('Gewohnheit', 'Habit')}</button></p>
     ${old.length ? `<details data-g="h-old"><summary>${L(`Archiv (${old.length})`, `Archive (${old.length})`)}</summary>${old.map(x => `<p><a href="#ziele/gewohnheiten/${h(x.id)}">${h(x.name)}</a> <span class="muted small">${h(x.from.slice(0, 4))}${x.to && x.to.slice(0, 4) !== x.from.slice(0, 4) ? '–' + h(x.to.slice(0, 4)) : ''}</span></p>`).join('')}</details>` : ''}`);
   if (!p) return;
-  view._click = (e, act) => { if (act === 'new') return habitForm(p, null); const c = e.target.closest('[data-h]'); if (c) markForm(c.dataset.h, c.dataset.d); };
+  view._click = (e, act) => { if (act === 'new') return habitForm(p, null); if (act === 'link') return linkForm(hs.filter(x => sug.includes(x) || (!x.prev && plain(x.name) !== x.name))); const c = e.target.closest('[data-h]'); if (c) markForm(c.dataset.h, c.dataset.d); };
 }
 function habitView(view, x) {
-  const t = today(); if (calFor !== x.id) { calFor = x.id; calM = (x.to || t).slice(0, 7); } const y = calM.slice(0, 4), last = m => iso(new Date(+m.slice(0, 4), +m.slice(5), 0, 12)), s = stats(x), r = rate([x], calM + '-01', last(calM)), ry = rate([x], y + '-01-01', y + '-12-31'), cur = rate([x], t.slice(0, 7) + '-01', t);
+  const t = today(); if (calFor !== x.id) { calFor = x.id; calM = (x.to || t).slice(0, 7); } const y = calM.slice(0, 4), last = m => iso(new Date(+m.slice(0, 4), +m.slice(5), 0, 12)), fam = family(x), s = stats(x), r = span(fam, calM + '-01', last(calM)), ry = yearOf(fam, y), cur = span(fam, t.slice(0, 7) + '-01', t), yr = (x.to || t).slice(0, 4), cy = yearOf(fam, yr), ys = yearsOf(fam), before = fam.reduce((n, z) => n + (+z.base?.total || 0), 0);
   const cells = m => { const n = +last(m).slice(8); return Array.from({ length: n }, (_, i) => m + '-' + pad(i + 1)); }, mon = (m, o) => at(m + '-15').toLocaleDateString(loc(), o);
-  const notes = Object.entries(x.notes || {}).filter(([d]) => d.startsWith(calMode === 'm' ? calM : y)).sort();
+  const notes = fam.flatMap(z => Object.entries(z.notes || {})).filter(([d]) => d.startsWith(calMode === 'm' ? calM : y)).sort();
   page(view, h(x.name), `<p class="small"><a href="#ziele/gewohnheiten">‹ ${L('Alle Gewohnheiten', 'All habits')}</a> · <span class="muted">${h(daysText(x))}${x.target ? ` · ${h(x.target)} ${h(x.unit || '')}` : ''}${x.remind?.length ? ` · ${L('Erinnerung', 'reminder')} ${h(remText(x))}` : ''}</span></p>
-    <div class="kpis card gw-k">${[[s.streak, L('Serie', 'streak')], [s.best, L('beste', 'best')], [cur.pct === null ? '–' : cur.pct + ' %', mon(t.slice(0, 7), { month: 'short' })], [s.total, L('Tage erledigt', 'days done')]].map(([a, b]) => `<div><p class="mid">${a}</p><p class="label">${h(b)}</p></div>`).join('')}</div>
+    <div class="kpis card gw-k">${[[s.streak, L('Serie', 'streak')], [s.best, L('beste', 'best')], [cur.pct === null ? '–' : cur.pct + ' %', mon(t.slice(0, 7), { month: 'short' })], [cy.pct === null ? '–' : cy.pct + ' %', yr]].map(([a, b]) => `<div><p class="mid">${a}</p><p class="label">${h(b)}</p></div>`).join('')}</div>
     <div class="seg gv-tabs"><button type="button" data-act="m" class="${calMode === 'm' ? 'on' : ''}">${L('Monat', 'Month')}</button><button type="button" data-act="y" class="${calMode === 'y' ? 'on' : ''}">${L('Jahr', 'Year')}</button></div>
     <div class="row between zi-nav"><button type="button" data-act="prev" aria-label="${L('Zurück', 'Back')}">‹</button><span><b>${calMode === 'm' ? h(mon(calM, { month: 'long', year: 'numeric' })) : y}</b> <span class="muted small">${L(`${(calMode === 'm' ? r : ry).done} von ${(calMode === 'm' ? r : ry).due} fälligen Tagen`, `${(calMode === 'm' ? r : ry).done} of ${(calMode === 'm' ? r : ry).due} due days`)}</span></span><button type="button" data-act="next" aria-label="${L('Vor', 'Next')}">›</button></div>
-    ${calMode === 'm' ? `<div class="gw-7 gw-cal">${[1, 2, 3, 4, 5, 6, 7].map(i => `<small>${h(wdShort(addD('2026-01-04', i)))}</small>`).join('')}${'<span></span>'.repeat((wd(calM + '-01') + 6) % 7)}${cells(calM).map(d => dot(x, d, +d.slice(8))).join('')}</div>`
-      : `<div class="card gw-year">${Array.from({ length: 12 }, (_, i) => y + '-' + pad(i + 1)).map(m => `<div><small>${h(mon(m, { month: 'short' }))}</small><span>${cells(m).map(d => `<i class="gw-dot ${d > t ? 'off' : state(x, d)}" title="${h(dLong(d))}"></i>`).join('')}</span></div>`).join('')}</div>`}
-    ${legendHtml()}${notes.length ? `<section class="card"><h2>${L('Kommentare', 'Comments')}</h2>${notes.map(([d, n]) => `<p><span class="muted small">${h(dLong(d))}</span><br>${h(n)}</p>`).join('')}</section>` : ''}<p><button type="button" data-act="edit">${L('Gewohnheit bearbeiten', 'Edit habit')}</button></p>`, { person: false });
+    ${calMode === 'm' ? `<div class="gw-7 gw-cal">${[1, 2, 3, 4, 5, 6, 7].map(i => `<small>${h(wdShort(addD('2026-01-04', i)))}</small>`).join('')}${'<span></span>'.repeat((wd(calM + '-01') + 6) % 7)}${cells(calM).map(d => dot(pick(fam, d), d, +d.slice(8))).join('')}</div>`
+      : `<div class="card gw-year">${Array.from({ length: 12 }, (_, i) => y + '-' + pad(i + 1)).map(m => `<div><small>${h(mon(m, { month: 'short' }))}</small><span>${cells(m).map(d => `<i class="gw-dot ${d > t ? 'off' : state(pick(fam, d), d)}" title="${h(dLong(d))}"></i>`).join('')}</span></div>`).join('')}</div>`}
+    ${legendHtml()}<section class="card"><h2>${L('Jahre im Vergleich', 'Years compared')}</h2><table class="gw-yr"><thead><tr><th>${L('Jahr', 'Year')}</th><th></th><th>${L('Quote', 'Rate')}</th><th>${L('Tage', 'Days')}</th><th>${L('Serie', 'Streak')}</th></tr></thead><tbody>${ys.map(z => `<tr><td><button type="button" class="link" data-y="${z.y}">${z.y}</button></td><td class="gw-yb"><span><i style="width:${z.pct || 0}%"></i></span></td><td>${z.pct === null ? '–' : z.pct + ' %'}</td><td>${z.done}/${z.due}</td><td>${z.best}</td></tr>`).join('')}</tbody></table>
+      <p class="small muted">${before ? L(`Dazu ${before} erledigte Tage vor dem Beginn in dieser App. `, `Plus ${before} days done before the start in this app. `) : ''}${L('Die Quote beginnt jedes Jahr neu, die Serie oben läuft weiter. Serie in der Tabelle = längste im Jahr. Monate ganz ohne Einträge zählen nicht.', 'The rate starts afresh each year, the streak above carries on. Streak in the table = longest in that year. Months without any entry do not count.')}</p>
+      ${fam.length > 1 ? `<p class="small">${L('Verbunden mit: ', 'Connected with: ')}${fam.slice(1).map(z => `<a href="#ziele/gewohnheiten/${h(z.id)}">${h(z.name)}</a>`).join(', ')}</p>` : ''}<button type="button" data-act="link">${L('Vorjahre verbinden', 'Connect earlier years')}</button></section>${notes.length ? `<section class="card"><h2>${L('Kommentare', 'Comments')}</h2>${notes.map(([d, n]) => `<p><span class="muted small">${h(dLong(d))}</span><br>${h(n)}</p>`).join('')}</section>` : ''}<p><button type="button" data-act="edit">${L('Gewohnheit bearbeiten', 'Edit habit')}</button></p>`, { person: false });
   view._click = (e, act) => {
     if (act === 'm' || act === 'y') { calMode = act; return habitView(view, x); }
     if (act === 'prev' || act === 'next') { const d = new Date(+calM.slice(0, 4), +calM.slice(5) - 1 + (act === 'prev' ? -1 : 1) * (calMode === 'y' ? 12 : 1), 1, 12); calM = iso(d).slice(0, 7); return habitView(view, x); }
-    if (act === 'edit') return habitForm(me(), x);
+    if (act === 'edit') return habitForm(me(), x); if (act === 'link') return linkForm([x]);
+    const yb = e.target.closest('[data-y]'); if (yb) { calM = yb.dataset.y + calM.slice(4); calMode = 'y'; habitView(view, x); return void $('.zi-nav', view).scrollIntoView({ block: 'center' }); }
     const c = e.target.closest('[data-h]'); if (c) markForm(c.dataset.h, c.dataset.d);
+  };
+}
+// Vorgänger aus dem Archiv verbinden. Ändert nur den Verweis und auf Wunsch den Namen.
+function linkForm(xs) {
+  const no = linked(), cand = x => allHabits().filter(y => y.p === x.p && y.archived && y.id !== x.id && !xs.includes(y) && !family(y).includes(x) && (!no.has(y.id) || (x.prev || []).includes(y.id)));
+  const box = (x, y, on) => `<label class="check"><input type="checkbox" data-x="${h(x.id)}" value="${h(y.id)}"${on ? ' checked' : ''}> ${h(y.name)} <span class="muted small">${h(y.from.slice(0, 4))}–${h((y.to || '').slice(0, 4))}</span></label>`;
+  const m = modal(`<form data-raw id="gwf"><h2>${L('Vorjahre verbinden', 'Connect earlier years')}</h2><p class="small muted">${L('Der Verlauf bleibt unverändert. Du kannst die Verbindung jederzeit wieder lösen.', 'The history stays unchanged. You can disconnect at any time.')}</p>
+    ${xs.map(x => { const sg = suggest(x), on = new Set([...(x.prev || []), ...sg.map(y => y.id)]), all = cand(x), rest = all.filter(y => !on.has(y.id)); return `<section class="gw-ln"><label>${L('Name', 'Name')}<input name="n-${h(x.id)}" required maxlength="80" value="${h(x.archived ? x.name : plain(x.name) || x.name)}"></label>${all.filter(y => on.has(y.id)).map(y => box(x, y, true)).join('')}${rest.length ? `<details><summary>${L('Weitere aus dem Archiv', 'More from the archive')}</summary>${rest.map(y => box(x, y, false)).join('')}</details>` : ''}</section>`; }).join('')}
+    <div class="row"><button class="primary" type="submit">${L('Verbinden', 'Connect')}</button><button type="button" data-close>${L('Abbrechen', 'Cancel')}</button></div></form>`);
+  const f = $('#gwf', m);
+  f.onsubmit = e => {
+    e.preventDefault(); const got = xs.map(x => ({ id: x.id, name: f['n-' + x.id].value.trim(), prev: [...f.querySelectorAll(`[data-x="${x.id}"]:checked`)].map(c => c.value) })), ids = got.flatMap(g => g.prev);
+    if (new Set(ids).size !== ids.length) return toast(L('Ein Vorgänger kann nur zu einer Gewohnheit gehören.', 'A predecessor can only belong to one habit.'), 'err');
+    save('habits', o => { for (const g of got) { const y = o.habits[g.id]; if (y) { if (g.name) y.name = g.name; y.prev = g.prev; } } }); m.close();
   };
 }
 export function habitForm(p, x) {
@@ -223,7 +266,9 @@ export function habitForm(p, x) {
     readRem(); const remind = rem.filter(r => r.t); if (remind.some(r => !r.d.length)) return toast(L('Bitte bei jeder Erinnerung mindestens einen Tag wählen.', 'Please choose at least one day for each reminder.'), 'err');
     const body = { name, days, target: +f.target.value || null, unit: f.unit.value.trim(), remind, from: f.from.value, base: { streak: +f.streak.value || 0, best: +f.best.value || 0, total: +f.total.value || 0 } }, np = f.pos ? +f.pos.value : null;
     save('habits', o => {
-      const hid = x?.id || newId('h'); o.habits[hid] = { ...(o.habits[hid] || { id: hid, p: p.id, order: Object.keys(o.habits).length }), ...body };
+      const hid = x?.id || newId('h'), was = o.habits[hid], yst = addD(today(), -1);
+      if (was && String(was.days) !== String(days) && was.from <= yst) { const l = was.daysLog ||= []; if (!l.length || l.at(-1).to < yst) l.push({ to: yst, days: was.days }); } // alte Wochentage gelten für die Vergangenheit weiter
+      o.habits[hid] = { ...(o.habits[hid] || { id: hid, p: p.id, order: Object.keys(o.habits).length }), ...body };
       if (np !== null && np !== pos) { const ids = hs.map(y => y.id).filter(y => y !== hid); ids.splice(np, 0, hid); ids.forEach((y, i) => { if (o.habits[y]) o.habits[y].order = i; }); }
     }); m.close();
   };

@@ -33,7 +33,7 @@ Nach dem Entsperren erscheint eine Startseite mit **Finanzen** und **Haushalt**.
 
 - **5-Punkte-Plan**, **Ziele** (Quartal, Jahr, 3 Jahre), **Monatsplan** und **Checkliste** mit Punktestand, je Person umschaltbar
 - **Heute**: Dankbarkeit, Big 3, Spruch oder Vers, Tagesabschluss und Journal
-- **Gewohnheiten**: 7-Tage-Ansicht, Serien, Monat und Jahr, **Wochenrückblick** mit Quote und den letzten 12 Wochen (`src/gewohnheiten.js`, Dokumente `habits` und `day-JJJJ`)
+- **Gewohnheiten**: 7-Tage-Ansicht, Serien, Monat und Jahr, Quote je Kalenderjahr mit Jahresvergleich (Vorgänger aus dem Archiv lassen sich verbinden), **Wochenrückblick** mit Quote und den letzten 12 Wochen (`src/gewohnheiten.js`, Dokumente `habits` und `day-JJJJ`)
 - **Erinnerungen**: Web Push über Supabase, Texte bleiben auf dem Gerät (`src/erinnern.js`, Einrichtung in `ERINNERUNGEN.md`)
 - **Familie**: Entwicklungspläne und Projekte mit offen / angefangen / erledigt
 - Inhalte kommen über eine Importdatei oder werden in der App eingetragen, liegen verschlüsselt im Tresor-Dokument `goals` (`src/ziele.js`) und stehen nie im Code
