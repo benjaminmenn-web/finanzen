@@ -1,7 +1,7 @@
 // Service Worker: App-Dateien für schnellen Start und Offline-Ansicht zwischenspeichern.
 // Daten (verschlüsselt) kommen immer direkt aus Supabase und werden nicht hier gecacht.
 const C = 'finanzen-__BUILD__';
-self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon.svg', 'pdf.worker.min.mjs']))); self.skipWaiting(); });
+self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'haus.svg', 'pdf.worker.min.mjs']))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C).map(x => caches.delete(x))))); self.clients.claim(); });
 // „Teilen → Finanzen“: geteilte Belege (PDF/Bild) zwischenspeichern, die App übernimmt sie nach dem Entsperren verschlüsselt
 function shareDb() { return new Promise((res, rej) => { const r = indexedDB.open('finanzapp-share', 1); r.onupgradeneeded = () => r.result.createObjectStore('files', { autoIncrement: true }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
@@ -24,7 +24,7 @@ async function remind() {
   const s = await devGet('push') || {}, now = new Date(), m = now.getHours() * 60 + now.getMinutes();
   const ago = x => m - (+x.t.slice(0, 2) * 60 + +x.t.slice(3)), late = [...(s.list || []), ...(s.habits || [])].filter(x => x.on && x.d.includes(now.getDay()) && ago(x) >= 0 && ago(x) <= 70);
   const min = Math.min(...late.map(ago)), day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`, all = late.filter(x => ago(x) === min), open = all.filter(x => x.done !== day), hit = open.length ? open : all, test = s.test && Date.now() - s.test < 6e5 && !(min <= 1);
-  const o = b => ({ body: b, icon: 'icon-192.png', badge: 'icon-192.png', tag: 'erinnerung', renotify: true, data: { to: !test && hit[0]?.to || 'heute' } });
+  const o = b => ({ body: b, icon: 'haus-192.png', badge: 'haus-192.png', tag: 'erinnerung', renotify: true, data: { to: !test && hit[0]?.to || 'heute' } });
   if (test) return self.registration.showNotification(s.en ? 'Reminders work' : 'Erinnerungen funktionieren', o(s.en ? 'This is your test message.' : 'Das ist deine Testnachricht.'));
   const names = hit.map(x => x.text).filter(Boolean).join(' · ');
   return self.registration.showNotification(names && !open.length ? (s.en ? 'Already done: ' : 'Schon erledigt: ') + names : names || (s.en ? 'Reminder' : 'Erinnerung'), o(s.en ? 'Tap to open.' : 'Tippen zum Öffnen.'));
