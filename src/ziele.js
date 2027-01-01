@@ -1,9 +1,9 @@
 // Ziele: 5-Punkte-Plan, Ziele, Monatsplan, Checkliste je Person und Entwicklungspläne für die Familie.
 // Alles liegt verschlüsselt im Tresor-Dokument "goals" – im Code stehen bewusst keine persönlichen Inhalte.
-// { people: {id: Person}, checklist: [{id, group, text}], lists: {id: Liste} }
+// { people: {id: Person}, checklist: [{id, group, text}], lists: {id: Liste}, kidAreas: siehe kinder.js }
 // Person: { id, name, order, mission, ultimate, values:[Text], reviewed: "JJJJ-MM-TT",
 //           plan:[{id, a, text, done}], goals:[{id, a, h: q|y|y3|y5|y10, y: Jahr, q: Quartal, text, why, p: 0..100, target, cur, unit}], weeks:[{id, w: "JJJJ-Wnn", text, done}], months:[{id, m: "JJJJ-MM", a, text, done}], check:{Punkt-ID: "JJJJ-MM-TT"}, reviews: siehe checkliste.js }; ein Ziel aus der Checkliste trägt from: Punkt-ID
-// Liste (z. B. Entwicklungsplan eines Kindes): { id, name, order, kind: child|project, note, items:[{id, g: Gruppe, text, note, s: open|started|done}] }
+// Liste (z. B. Entwicklungsplan eines Kindes): { id, name, order, kind: child|project, note, items:[{id, g: Gruppe, text, note, s: open|started|done}] }; Kinder zeigt kinder.js an
 // Die Oberfläche ist zweisprachig (lang()), deshalb data-raw.
 import { app } from './app.js';
 import { h, $, toast, modal, confirmBox } from './ui.js';
@@ -34,17 +34,17 @@ export const goalsDoc = () => Vt()?.docs.get('goals')?.obj || null;
 const D = () => goalsDoc() || empty();
 const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(b.name);
 const people = () => Object.values(D().people || {}).filter(Boolean).sort(byOrder);
-const lists = () => Object.values(D().lists || {}).filter(Boolean).sort(byOrder);
+export const lists = () => Object.values(D().lists || {}).filter(Boolean).sort(byOrder);
 
 let queue = Promise.resolve();
-function save(fn) {
+export function save(fn) {
   queue = queue.then(() => Vt().mutate('goals', o => { o.people ||= {}; o.checklist ||= []; o.lists ||= {}; return fn(o); }, empty))
     .then(() => Vt().emit('goals'))
     .catch(e => { console.error(e); toast(L('Speichern fehlgeschlagen: ', 'Could not save: ') + e.message, 'err'); Vt().emit('goals'); });
   return queue;
 }
 export const saveP = (id, fn) => save(o => { const p = o.people[id]; if (!p) return false; return fn(p, o); });
-const saveL = (id, fn) => save(o => { const l = o.lists[id]; if (!l) return false; return fn(l, o); });
+export const saveL = (id, fn) => save(o => { const l = o.lists[id]; if (!l) return false; return fn(l, o); });
 
 // ---------- Wessen Plan? (je Gerät gemerkt) ----------
 let who = null;
@@ -53,6 +53,7 @@ export async function loadWho(householdName) {
   who = (await device.get(whoKey())) || null;
   if (!who && householdName) who = people().find(p => p.name === householdName)?.id || null;
 }
+export const personName = id => D().people?.[id]?.name || '';
 export const me = () => people().find(p => p.id === who) || people()[0] || null;
 
 export function summary() {
@@ -64,6 +65,7 @@ export function summary() {
 // ---------- Gemeinsamer Rahmen ----------
 let year = new Date().getFullYear(), month = today().slice(0, 7), focusAfter = null;
 const opened = new Map(); // auf-/zugeklappte Gruppen über das Neuzeichnen hinweg merken
+export const rememberOpen = (k, v) => opened.set(k, v);
 export const isOpen = (k, def) => opened.has(k) ? opened.get(k) : def;
 
 export function page(view, title, body, { person = true } = {}) {
@@ -109,7 +111,7 @@ function itemForm(x, areas, put, del, extra = '') {
   f.onsubmit = e => { e.preventDefault(); const text = f.text.value.trim(); if (!text) return; put({ text, ...(areas ? { a: f.a.value } : {}) }, f); d.close(); };
   $('#zidel', d).onclick = () => { del(); d.close(); };
 }
-const patch = (arr, id, b) => { const x = (arr || []).find(y => y.id === id); if (x) Object.assign(x, b); };
+export const patch = (arr, id, b) => { const x = (arr || []).find(y => y.id === id); if (x) Object.assign(x, b); };
 
 // ---------- 5-Punkte-Plan ----------
 function planView(view) {
@@ -237,14 +239,14 @@ function monthView(view) {
   };
 }
 
-// ---------- Familie: Entwicklungspläne und Projekte ----------
-const NEXT = { open: 'started', started: 'done', done: 'open' };
-const ST = s => ({ open: L('offen', 'open'), started: L('angefangen', 'started'), done: L('erledigt', 'done') }[s] || s);
+// ---------- Familie: Projekte (Entwicklungspläne der Kinder: kinder.js) ----------
+export const NEXT = { open: 'started', started: 'done', done: 'open', check: 'done' };
+export const ST = s => ({ open: L('offen', 'open'), started: L('angefangen', 'started'), done: L('erledigt', 'done'), check: L('wartet auf Bestätigung', 'waiting for confirmation') }[s] || s);
 function familyView(view) {
-  const ls = lists();
-  page(view, L('Familie', 'Family'), `<p class="muted small">${L('Tippen wechselt: offen, angefangen, erledigt.', 'Tap to change: open, started, done.')}</p>
-    ${[['child', 'Entwicklungspläne', 'Development plans'], ['project', 'Projekte', 'Projects']].map(([kind, de, en]) => {
-      const ks = ls.filter(l => (l.kind || 'child') === kind);
+  const ls = lists().filter(l => l.kind === 'project');
+  page(view, L('Familie', 'Family'), `<p><a class="btn" href="#kinder">${L('Entwicklungspläne der Kinder', "The children's development plans")} ›</a></p><p class="muted small">${L('Tippen wechselt: offen, angefangen, erledigt.', 'Tap to change: open, started, done.')}</p>
+    ${[['project', 'Projekte', 'Projects']].map(([kind, de, en]) => {
+      const ks = ls;
       return ks.length ? `<h2>${L(de, en)}</h2><div class="grid">${ks.map(l => {
         const it = l.items || [], dn = it.filter(x => x.s === 'done').length;
         return `<section class="card zi-list"><div class="row between"><div><h2>${h(l.name)}</h2><p class="small muted">${L(`${dn} von ${it.length} geschafft`, `${dn} of ${it.length} done`)}${l.note ? ' · ' + h(l.note) : ''}</p></div><button class="gv-x" type="button" data-list="${h(l.id)}" aria-label="${h(L('Liste bearbeiten', 'Edit list'))}">✎</button></div>
@@ -316,7 +318,8 @@ export function readImport(text) {
       goals: arr(p.goals).map(x => ({ id: x.id, a: areaOk(x.a), h: HORIZON.some(z => z[0] === x.h) ? x.h : 'y', y: Math.trunc(+x.y) || new Date().getFullYear(), text: str(x.text), p: Math.min(100, Math.max(0, +x.p || 0)) })),
       months: arr(p.months).filter(x => /^\d{4}-(0[1-9]|1[0-2])$/.test(x.m)).map(x => ({ id: x.id, m: x.m, a: areaOk(x.a, [KSS]), text: str(x.text), done: x.done === true })), habits: GW.readHabits(p.habits, okId) })),
     checklist: arr(j.checklist).map(x => ({ id: x.id, group: str(x.group, 200), text: str(x.text, 1500) })),
-    lists: arr(j.lists).map((l, i) => ({ id: l.id, name: str(l.name, 60), order: i, kind: l.kind === 'project' ? 'project' : 'child', note: str(l.note, 200), items: arr(l.items).map(x => ({ id: x.id, g: str(x.g, 60), text: str(x.text, 200), note: str(x.note, 200), s: NEXT[x.s] ? x.s : 'open' })) }))
+    kidAreas: arr(j.kidAreas).map(x => ({ id: x.id, icon: str(x.icon, 8), name: str(x.name, 40) })).filter(x => x.name),
+    lists: arr(j.lists).map((l, i) => ({ id: l.id, name: str(l.name, 60), order: i, kind: l.kind === 'project' ? 'project' : 'child', note: str(l.note, 200), items: arr(l.items).map(x => ({ id: x.id, g: str(x.g, 60), text: str(x.text, 200), note: str(x.note, 200), s: NEXT[x.s] ? x.s : 'open', ...(okId(x.a) ? { a: x.a } : {}), ...(Array.isArray(x.steps) ? { steps: arr(x.steps).slice(0, 60).map(t => ({ id: t.id, text: str(t.text, 200), s: 'open' })).filter(t => t.text) } : {}) })) }))
   };
 }
 export function applyImport(o, d, parts) {
@@ -328,7 +331,13 @@ export function applyImport(o, d, parts) {
     for (const k of ['plan', 'goals', 'months']) if (parts.has(k)) n += merge(q[k] ||= [], p[k]);
   }
   if (parts.has('checklist')) n += merge(o.checklist, d.checklist);
-  if (parts.has('lists')) for (const l of d.lists) { const { items, ...head } = l; n += merge((o.lists[l.id] ||= { ...head, items: [] }).items, items); }
+  if (parts.has('lists') && d.kidAreas.length && !o.kidAreas?.length) { o.kidAreas = d.kidAreas; n += d.kidAreas.length; }
+  if (parts.has('lists')) for (const l of d.lists) {
+    const { items, ...head } = l, full = items.filter(x => x.text);
+    // Punkte ohne Text ergänzen nur Bereich und Wochenschritte bei vorhandenen Punkten, legen also nichts neu an
+    for (const x of items) { const y = o.lists[l.id]?.items?.find(z => z.id === x.id); if (!y) continue; if (x.a && !y.a) { y.a = x.a; n++; } if (x.steps?.length && !y.steps?.length && y.s !== 'done') { y.steps = x.steps; n++; } }
+    if (full.length || (!items.length && !o.lists[l.id])) n += merge((o.lists[l.id] ||= { ...head, items: [] }).items ||= [], full);
+  }
   return n;
 }
 function importForm() {
