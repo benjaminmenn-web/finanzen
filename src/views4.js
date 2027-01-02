@@ -34,6 +34,8 @@ function proposal(m, y) {
   }
   for (const r of m.meta.recur.filter(r => !r.paused && r.next && m.isMoney(r.to) && m.isMoney(r.from) && m.ent(r.to) !== 'g' && m.ent(r.from) !== 'g')) {
     const v = rows[r.to] ? [...rows[r.to]] : Array(12).fill(0); let d = r.next, g = 0;
+    // Im Planjahr schon ausgeführte Termine mitzählen (sonst fehlt z. B. der Januar, wenn der nächste Termin im Februar liegt)
+    if (r.last) { const back = { ...r, every: -(r.every || 1) }; for (let b = m.nextDate(back, d); b >= y + '-01-01' && g++ < 400; b = m.nextDate(back, b)) d = b; }
     while (d < y + '-01-01' && g++ < 400) d = m.nextDate(r, d);
     while (d <= y + '-12-31' && g++ < 800) { v[+d.slice(5, 7) - 1] += r.amount; d = m.nextDate(r, d); }
     if (v.some(x => x)) rows[r.to] = v.map(x => r2(x));
@@ -69,8 +71,9 @@ export function cashflow(view) {
   view.innerHTML = `<div class="row between wrap"><h1>Cashflow-Plan</h1>
     <div class="row wrap"><button id="py">‹</button><b>${year}</b><button id="ny">›</button>
     <div class="seg"><button data-v="plan" class="${showIst ? '' : 'on'}">Plan</button><button data-v="ist" class="${showIst ? 'on' : ''}">Ist</button></div>
-    <button id="addRow">+ Konto</button><button class="primary" id="fix">${plan.fixedAt ? 'Budgets erneut festlegen' : 'Als Budgets ' + year + ' festlegen'}</button></div></div>
+    <button id="addRow">+ Konto</button><button id="refill">Neu vorbefüllen</button><button class="primary" id="fix">${plan.fixedAt ? 'Budgets erneut festlegen' : 'Als Budgets ' + year + ' festlegen'}</button></div></div>
   ${plan.fixedAt ? `<p class="small muted">Budgets ${year} festgelegt am ${new Date(plan.fixedAt).toLocaleDateString('de-DE')}. Änderungen am Plan wirken erst nach erneutem Festlegen.</p>` : `<p class="small muted">Beträge sind positiv einzutragen. Ausgaben werden beim Festlegen zu monatsgenauen Budgets; Umbuchungen, Darlehen und Einnahmen dienen nur der Planung.</p>`}
+  ${plan.undo ? `<p class="small muted">Neu vorbefüllt am ${new Date(plan.undo.at).toLocaleDateString('de-DE')}. <button class="link" id="undoFill">Rückgängig machen</button></p>` : ''}
   <div class="kpis card"><div><p class="label">Einnahmen geplant</p><p class="mid pos">${eur(sumSec('inc'), true)}</p></div><div><p class="label">Ausgaben geplant</p><p class="mid">${eur(sumSec('exp'), true)}</p></div><div><p class="label">Umbuchungen, Darlehen, Projekte</p><p class="mid">${eur(sumSec('save') + sumSec('loan') + sumSec('proj') + sumSec('asset'), true)}</p></div><div><p class="label">Ergebnis Jahr</p><p class="mid ${cls(cum[11])}">${eur(cum[11], true)}</p></div></div>
   <div class="scroll planwrap"><table class="plan"><thead><tr><th class="rn">Konto</th>${MON.map(x => `<th class="num">${x}</th>`).join('')}<th class="num">Summe</th><th class="num">${showIst ? 'Ist ' + year : 'Ist ' + (+year - 1)}</th></tr></thead><tbody>
   ${sectionRows.map(x => { lastCat = null; return `<tr class="sec"><th class="rn">${x.s.title}</th>${ms.map((_, i) => `<td class="num">${fmt0(secSum(x, i))}</td>`).join('')}<td class="num b">${fmt0(r2(ms.reduce((a, _, i) => a + secSum(x, i), 0)))}</td><td></td></tr>${x.ids.map(id => rowHtml(x, id)).join('')}`; }).join('')}
@@ -100,6 +103,13 @@ export function cashflow(view) {
     const dd = modal(`<h2>Konto zum Plan hinzufügen</h2><form id="af"><label>Konto<select name="a" required>${accOptions(m, null, { filter: a => !!secOf(m, a.id) && !plan.rows[a.id] && m.inScope(a.id) })}</select></label><div class="row end"><button class="primary">Hinzufügen</button></div></form>`);
     $('#af', dd).onsubmit = async ev => { ev.preventDefault(); const a = +ev.target.a.value; if (!a) return; await Vt().saveMeta(meta => { meta.plans[year].rows[a] = Array(12).fill(0); }); dd.close(); };
   };
+  $('#refill').onclick = async () => { await flush(); refill(); };
+  $('#undoFill')?.addEventListener('click', async () => {
+    await flush();
+    if (!(await confirmBox('Die Zahlen von vor dem letzten Vorbefüllen wiederherstellen? Spätere Änderungen an diesen Konten gehen dabei verloren.', { ok: 'Wiederherstellen' }))) return;
+    await Vt().saveMeta(meta => { const p = meta.plans[year]; if (!p.undo) return; for (const [id, v] of Object.entries(p.undo.rows)) { if (v) p.rows[id] = v; else delete p.rows[id]; } delete p.undo; });
+    toast('Wiederhergestellt');
+  });
   $('#fix').onclick = async () => {
     await flush();
     const exp = ids.filter(id => m.clsOf(id) === 4);
@@ -116,6 +126,38 @@ export function cashflow(view) {
     });
     toast(`Budgets ${year} festgelegt`);
   };
+
+  // Vorhandenen Plan neu vorbefüllen: nur abweichende Konten zeigen, ausgewählte ersetzen, alles andere bleibt
+  function refill() {
+    const cur = m.meta.plans[year].rows, neu = proposal(m, year), sum = v => r2((v || []).reduce((a, x) => a + x, 0));
+    const diff = Object.keys(neu).map(Number).filter(id => secOf(m, id) && m.inScope(id) && (!cur[id] || neu[id].some((x, i) => Math.abs(x - (cur[id][i] || 0)) >= 0.005)))
+      .sort((a, b) => SECTIONS.indexOf(secOf(m, a)) - SECTIONS.indexOf(secOf(m, b)) || m.accName(a).localeCompare(m.accName(b), 'de'));
+    if (!diff.length) return toast('Der Plan entspricht schon den aktuellen Zahlen');
+    let sec = null;
+    const dd = modal(`<h2>Neu vorbefüllen aus ${+year - 1}</h2>
+      <p>Diese Konten bekommen neue Planzahlen. Nimm den Haken weg, wo deine bisherigen Zahlen bleiben sollen. Alle anderen Konten bleiben unverändert.</p>
+      <form id="rff"><div class="row"><button type="button" class="link" id="all">alle</button><button type="button" class="link" id="none">keine</button></div>
+      <div class="scroll"><table><thead><tr><th>Konto</th><th class="num">Bisher</th><th class="num">Neuer Betrag</th></tr></thead><tbody>${diff.map(id => {
+        const s = secOf(m, id), head = s !== sec ? `<tr class="cat"><td colspan="3"><b>${s.title}</b></td></tr>` : ''; sec = s;
+        const same = cur[id] && Math.abs(sum(cur[id]) - sum(neu[id])) < 0.005;
+        return `${head}<tr><td><label class="check"><input type="checkbox" name="a" value="${id}" checked> ${h(m.accName(id))}</label></td><td class="num">${cur[id] ? fmt0(sum(cur[id])) : '–'}</td><td class="num b">${fmt0(sum(neu[id]))}${same ? '<div class="small muted">andere Monate</div>' : ''}</td></tr>`;
+      }).join('')}</tbody></table></div>
+      ${plan.fixedAt ? '<p class="small muted">Deine Budgets ändern sich erst, wenn du sie danach erneut festlegst.</p>' : ''}
+      <div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Übernehmen</button></div></form>`, { wide: true });
+    const f = $('#rff', dd), boxes = [...f.querySelectorAll('[name=a]')];
+    $('#all', dd).onclick = () => boxes.forEach(c => c.checked = true);
+    $('#none', dd).onclick = () => boxes.forEach(c => c.checked = false);
+    f.onsubmit = async ev => {
+      ev.preventDefault(); const sel = boxes.filter(c => c.checked).map(c => +c.value);
+      if (!sel.length) return toast('Mindestens ein Konto wählen', 'err');
+      await Vt().saveMeta(meta => {
+        const p = meta.plans[year], old = {};
+        for (const id of sel) { old[id] = p.rows[id] || null; p.rows[id] = neu[id]; }
+        p.undo = { at: new Date().toISOString(), rows: old };
+      });
+      dd.close(); toast(`${sel.length} Konten neu vorbefüllt`);
+    };
+  }
 
   function rowTools(id) {
     const row = plan.rows[id] || Array(12).fill(0);
