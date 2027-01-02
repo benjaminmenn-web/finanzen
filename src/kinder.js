@@ -11,6 +11,7 @@ import { app, lock } from './app.js';
 import { h, $, modal, confirmBox, toast } from './ui.js';
 import { device } from './store.js';
 import { newId } from './vault.js';
+import { sortPeriods } from './zeitraum.js';
 import { L, goalsDoc, lists, save, saveL, patch, NEXT, ST, me, personName, today, dLong, isOpen, rememberOpen } from './ziele.js';
 
 // Bereiche: eigene stehen verschlüsselt in kidAreas: [{id, icon, name}], sonst gelten diese allgemeinen
@@ -94,7 +95,7 @@ export function view(el, [id] = []) {
 
 // ---------- Ansicht für das Kind ----------
 function childView(el, l, i) {
-  const it = l.items || [], now = it.filter(x => x.s === 'started'), wait = it.filter(x => x.s === 'check'), next = it.filter(x => !['started', 'check', 'done'].includes(x.s)), done = it.filter(x => x.s === 'done').reverse();
+  const it = l.items || [], order = sortPeriods([...new Set(it.map(x => x.g || ''))]), now = it.filter(x => x.s === 'started').sort((a, b) => order.indexOf(a.g || '') - order.indexOf(b.g || '')), wait = it.filter(x => x.s === 'check'), next = it.filter(x => !['started', 'check', 'done'].includes(x.s)), done = it.filter(x => x.s === 'done').reverse();
   const pct = it.length ? Math.round(done.length / it.length * 100) : 0;
   const used = areas().filter(a => it.some(x => x.a === a.id));
   const dots = x => `<span class="kd-dots" aria-hidden="true">${steps(x).map(t => `<i class="${t.s === 'done' ? 'on' : t.s === 'check' ? 'wait' : ''}"></i>`).join('')}</span>`;
@@ -110,7 +111,7 @@ function childView(el, l, i) {
     <h2>${L('Das mache ich gerade', 'What I am doing now')}</h2>
     ${now.length ? `<ul class="kd-l">${now.map(x => card(x, true)).join('')}</ul>` : `<p class="kd-none">${next.length ? L('Such dir unten etwas aus und tippe auf „Anfangen“.', 'Pick something below and tap “Start”.') : L('Gerade steht nichts an.', 'Nothing to do right now.')}</p>`}
     ${wait.length ? `<h2>${L('Mama oder Papa schauen nach', 'Mum or Dad will check')}</h2><ul class="kd-l">${wait.map(x => `<li class="kd-card wait"><span class="kd-ic" aria-hidden="true">${h(icon(x))}</span><span class="kd-t"><b>${h(x.text)}</b></span><span class="kd-ic" aria-hidden="true">⏳</span></li>`).join('')}</ul>` : ''}
-    ${next.length ? `<h2>${L('Das kommt noch', 'Coming up')}</h2>${[...new Set(next.map(x => x.g || ''))].map(g => `${g ? `<h3>${h(g)}</h3>` : ''}<ul class="kd-l">${next.filter(x => (x.g || '') === g).map(x => card(x, false)).join('')}</ul>`).join('')}` : ''}
+    ${next.length ? `<h2>${L('Das kommt noch', 'Coming up')}</h2>${order.filter(g => next.some(x => (x.g || '') === g)).map(g => `${g ? `<h3>${h(g)}</h3>` : ''}<ul class="kd-l">${next.filter(x => (x.g || '') === g).map(x => card(x, false)).join('')}</ul>`).join('')}` : ''}
     ${used.length ? `<h2>${L('Meine Bereiche', 'My areas')}</h2><div class="kd-areas">${used.map(a => { const xs = it.filter(x => x.a === a.id), d = xs.filter(x => x.s === 'done').length; return `<div><span aria-hidden="true">${h(a.icon)}</span><b>${h(a.name)}</b><small>${L(`${d} von ${xs.length}`, `${d} of ${xs.length}`)}</small><div class="kd-bar"><span style="width:${Math.round(d / xs.length * 100)}%"></span></div></div>`; }).join('')}</div>` : ''}
     ${done.length ? `<h2>${L('Das kann ich schon', 'What I have done')}</h2><ul class="kd-wall">${done.map(x => `<li><span aria-hidden="true">${h(icon(x))}</span>${h(x.text)}</li>`).join('')}</ul>` : ''}
     <p class="kd-foot"><button type="button" class="link" data-act="parent">${L('Für Eltern: Plan bearbeiten', 'For parents: edit plan')}</button></p></div>`;
@@ -155,7 +156,7 @@ function parentView(el, l, i) {
     ${confirmCard(l.id)}
     ${loose ? `<p class="note">${L(`${loose} Punkte haben noch keinen Bereich. Mit ✎ kannst du ihn wählen.`, `${loose} items have no area yet. Use ✎ to choose one.`)}</p>` : ''}
     <p><button type="button" data-act="add">+ ${L('Punkt', 'Item')}</button> <button type="button" data-act="edit">${L('Name, Bild und Farbe', 'Name, picture and colour')}</button> <button type="button" data-act="areas">${L('Bereiche', 'Areas')}</button> <button type="button" data-act="pin">${pin() ? L('Eltern-PIN ändern', 'Change parent PIN') : L('Eltern-PIN einrichten', 'Set parent PIN')}</button></p>
-    <section class="card zi-list">${[...new Set(it.map(x => x.g || ''))].map(g => { const xs = it.filter(x => (x.g || '') === g), d = xs.filter(x => x.s === 'done').length, key = 'k-' + l.id + '-' + g;
+    <section class="card zi-list">${sortPeriods([...new Set(it.map(x => x.g || ''))], g => it.every(x => (x.g || '') !== g || x.s === 'done')).map(g => { const xs = it.filter(x => (x.g || '') === g), d = xs.filter(x => x.s === 'done').length, key = 'k-' + l.id + '-' + g;
       return `<details data-g="${h(key)}"${isOpen(key, d < xs.length) ? ' open' : ''}><summary>${h(g || L('Ohne Zeitraum', 'No period'))} <span class="muted small">${d}/${xs.length}</span></summary><ul>${xs.map(x => { const a = area(x.a), sn = steps(x).length, sub = [a?.name, sn && L(`${steps(x).filter(t => t.s === 'done').length} von ${sn} Schritten`, `${steps(x).filter(t => t.s === 'done').length} of ${sn} steps`), x.note, x.s === 'check' && ST(x.s), x.dn && x.s === 'done' && dLong(x.dn), x.s === 'done' && x.by && personName(x.by) && L(`bestätigt von ${personName(x.by)}`, `confirmed by ${personName(x.by)}`)].filter(Boolean).join(' · '); return `<li class="gv-li"><button class="hh-chk zi-st ${h(x.s)}${x.s === 'done' ? ' on' : ''}" type="button" data-st="${h(x.id)}" aria-label="${h(x.text + ': ' + ST(x.s))}"><i></i><span>${h(x.text)}${sub ? `<small class="muted">${h(sub)}</small>` : ''}</span></button><button class="gv-x" type="button" data-li="${h(x.id)}" aria-label="${h(L('Bearbeiten', 'Edit') + ': ' + x.text)}">✎</button></li>`; }).join('')}</ul></details>`; }).join('') || `<p class="muted">${L('Noch nichts eingetragen.', 'Nothing entered yet.')}</p>`}</section></div>`;
   el.querySelectorAll('details[data-g]').forEach(d => { d.ontoggle = () => rememberOpen(d.dataset.g, d.open); });
   el.onclick = e => {
