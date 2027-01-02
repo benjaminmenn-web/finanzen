@@ -103,11 +103,13 @@ const dot = (x, d, label) => { const s = state(x, d), v = val(x.id, d); return `
 
 function markForm(id, d) {
   const x = allHabits().find(y => y.id === id); if (!x) return; const v = val(id, d), s = state(x, d);
-  const m = modal(`<div data-raw><h2>${h(x.name)}</h2><p class="muted">${h(dLong(d))}</p>
-    <div class="gw-mark">${[['d', 'done'], ['m', 'miss'], ['s', 'skip']].map(([k, c]) => `<button type="button" data-v="${k}" class="${v === k ? 'on' : ''}"><span class="gw-dot ${c}"></span>${stName(c)}</button>`).join('')}</div>
-    <form class="row gw-amt"><label>${L('Genaue Menge', 'Exact amount')}${x.unit ? ` (${h(x.unit)})` : ''}<input name="n" type="number" inputmode="decimal" min="0" step="any" value="${typeof v === 'number' ? v : ''}" placeholder="${h(x.target || '')}"></label><button type="submit">${L('Eintragen', 'Save')}</button></form>
+  const m = modal(`<div data-raw><div class="gw-sh"><div><h2>${h(x.name)}</h2><p class="muted">${h(dLong(d))}</p></div><button type="button" class="link" data-edit>${L('Bearbeiten', 'Edit')}</button></div>
+    <div class="gw-mk">${[['d', 'done', '✓'], ['m', 'miss', '×'], ['s', 'skip', '–']].map(([k, c, i]) => `<button type="button" data-v="${k}" aria-pressed="${c === 'done' ? s === 'done' : v === k}"><span class="gw-dot ${c}" aria-hidden="true">${i}</span>${stName(c)}</button>`).join('')}</div>
+    <p class="small muted gw-hint">${L('Übersprungen = krank oder im Urlaub. Die Serie bleibt.', 'Skipped = sick or on holiday. The streak stays.')}</p>
+    <details${x.target || x.unit || typeof v === 'number' ? ' open' : ''}><summary>${L('Genaue Menge', 'Exact amount')}</summary><form class="row gw-amt"><label>${L('Menge', 'Amount')}${x.unit ? ` (${h(x.unit)})` : ''}<input name="n" type="number" inputmode="decimal" min="0" step="any" value="${typeof v === 'number' ? v : ''}" placeholder="${h(x.target || '')}"></label><button type="submit">${L('Eintragen', 'Save')}</button></form></details>
     ${v != null ? `<button type="button" class="link" data-v="">${L('Eintrag löschen', 'Clear entry')}</button>` : ''}</div>`);
-  m.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { setVal(id, d, b.dataset.v || null); m.close(); } });
+  m.classList.add('sheet');
+  m.addEventListener('click', e => { if (e.target === m) return m.close(); if (e.target.closest('[data-edit]')) { m.close(); return habitForm(me(), x); } const b = e.target.closest('[data-v]'); if (b) { setVal(id, d, b.dataset.v || null); m.close(); } });
   $('form', m).onsubmit = e => { e.preventDefault(); const n = parseFloat(e.target.n.value); if (!(n >= 0)) return; setVal(id, d, n); m.close(); };
 }
 
@@ -128,36 +130,57 @@ function ring3(big) {
   const c = 2 * Math.PI * 52, seg = c / 3 - 12;
   return `<svg viewBox="0 0 120 120" aria-hidden="true">${[0, 1, 2].map(i => `<circle cx="60" cy="60" r="52" class="${big[i]?.d ? 'on' : ''}" stroke-dasharray="${seg.toFixed(1)} ${(c - seg).toFixed(1)}" transform="rotate(${-90 + i * 120 + 6.5} 60 60)"/>`).join('')}</svg>`;
 }
+// Gezeigter Tag auf „Heute“: null = heute. Gilt nur, solange die Seite offen ist, und nicht über Mitternacht hinaus.
+let dayAt = null, dayOn = '';
+if (typeof window !== 'undefined') window.addEventListener('hashchange', () => { if (location.hash !== '#ziele/heute') dayAt = null; });
+function goDay(view, n) {
+  const d = addD(dayAt || today(), n); if (d > today()) return;
+  dayAt = d === today() ? null : d; dayOn = today(); todayView(view);
+  const el = view.firstElementChild; el?.classList.add(n < 0 ? 'gw-inl' : 'gw-inr');
+}
+// Nach rechts wischen = Tag davor, nach links = Tag danach. Senkrechtes Scrollen bleibt unberührt.
+function bindSwipe(view) {
+  if (view._swipe) return; view._swipe = true; let s = null;
+  view.addEventListener('touchstart', e => { s = view._day && e.touches.length === 1 && !e.target.closest('input,textarea,select') ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null; }, { passive: true });
+  view.addEventListener('touchcancel', () => { s = null; }, { passive: true });
+  view.addEventListener('touchend', e => {
+    if (!s || !view._day) return; const c = e.changedTouches[0], x = c.clientX - s.x, y = c.clientY - s.y, ms = Date.now() - s.t; s = null;
+    if (ms < 800 && Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y)) view._day(x > 0 ? -1 : 1);
+  }, { passive: true });
+}
 export function todayView(view) {
-  const p = me(), t = today(), x = p ? day(p, t) : {}, big = x.big || [], dn = big.filter(b => b.d).length, q = p && quote(p), due = p ? mine(p).filter(y => isDue(y, t)) : [];
-  page(view, L('Heute', 'Today'), !p ? '' : `<p class="muted gw-date">${h(at(t).toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
-    ${KD.confirmCard()}
-    <div class="gw-ring">${ring3(big)}<div><small>${L('Big 3 heute', 'Big 3 today')}</small><b>${dn}<span>/3</span></b><small>${big.length ? (dn === big.length ? L('geschafft', 'done') : L('läuft', 'in progress')) : L('noch nicht gesetzt', 'not set yet')}</small></div></div>
-    <button type="button" class="${x.started ? '' : 'primary '}gw-wide" data-act="start">${x.started ? L('Tag bearbeiten', 'Edit the day') : L('Tag beginnen', 'Set the day')}</button>
+  if (dayOn !== today()) dayAt = null;
+  const p = me(), now = today(), t = dayAt || now, past = t !== now, x = p ? day(p, t) : {}, big = x.big || [], dn = big.filter(b => b.d).length, q = p && !past && quote(p), due = p ? mine(p).filter(y => isDue(y, t)) : [];
+  page(view, !past ? L('Heute', 'Today') : t === addD(now, -1) ? L('Gestern', 'Yesterday') : h(at(t).toLocaleDateString(loc(), { weekday: 'long' })), !p ? '' : `<div class="row between zi-nav gw-dn"><button type="button" data-act="dprev" aria-label="${L('Tag davor', 'Previous day')}">‹</button><span>${h(at(t).toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long', ...(t.slice(0, 4) === now.slice(0, 4) ? {} : { year: 'numeric' }) }))}</span><button type="button" data-act="dnext"${past ? '' : ' disabled'} aria-label="${L('Tag danach', 'Next day')}">›</button></div>
+    ${past ? `<p class="gw-back"><button type="button" class="link" data-act="dnow">${L('Zurück zu heute', 'Back to today')}</button></p>` : KD.confirmCard()}
+    <div class="gw-ring">${ring3(big)}<div><small>${past ? 'Big 3' : L('Big 3 heute', 'Big 3 today')}</small><b>${dn}<span>/3</span></b><small>${big.length ? (dn === big.length ? L('geschafft', 'done') : L('läuft', 'in progress')) : L('noch nicht gesetzt', 'not set yet')}</small></div></div>
+    <button type="button" class="${x.started || past ? '' : 'primary '}gw-wide" data-act="start">${x.started ? L('Tag bearbeiten', 'Edit the day') : past ? L('Dankbarkeit und Big 3 nachtragen', 'Add gratitude and Big 3') : L('Tag beginnen', 'Set the day')}</button>
     ${big.length ? `<section class="hh-rt gv-ph"><div class="hh-rth"><b>Big 3</b></div><ul>${big.map((b, i) => `<li><button class="hh-chk${b.d ? ' on' : ''}" type="button" data-big="${i}" aria-pressed="${!!b.d}"><i></i><span>${h(b.t)}</span></button></li>`).join('')}</ul></section>` : ''}
-    ${due.length ? `<section class="card"><div class="row between"><h2>${L('Gewohnheiten heute', 'Habits today')}</h2><span class="muted small">${due.filter(y => state(y, t) === 'done').length}/${due.length}</span></div>${due.map(y => `<div class="gw-today">${dot(y, t, wdShort(t))}<span>${h(y.name)}</span>${flame(stats(y).streak)}</div>`).join('')}</section>` : ''}
+    ${due.length ? `<section class="card"><div class="row between"><h2>${past ? L('Gewohnheiten', 'Habits') : L('Gewohnheiten heute', 'Habits today')}</h2><span class="muted small">${due.filter(y => state(y, t) === 'done').length}/${due.length}</span></div>${due.map(y => `<div class="gw-today">${dot(y, t, wdShort(t))}<span>${h(y.name)}</span>${flame(stats(y, t).streak)}</div>`).join('')}</section>` : ''}
     <button type="button" class="gw-wide" data-act="close">${x.closed ? L('Tagesabschluss bearbeiten', 'Edit day review') : L('Tag abschließen', 'Close the day')}</button>
-    <section class="card"><div class="row between"><p class="label">${L('Spruch des Tages', 'Quote of the day')}</p><div class="row">${q ? `<button type="button" class="link" data-act="next">${L('Anderer', 'Another')}</button>` : ''}<button type="button" class="link" data-act="quote">${L('Einstellen', 'Settings')}</button></div></div>${q ? `<p class="lead gw-q">${h(q)}</p>` : ''}</section>
+    ${past ? '' : `<section class="card"><div class="row between"><p class="label">${L('Spruch des Tages', 'Quote of the day')}</p><div class="row">${q ? `<button type="button" class="link" data-act="next">${L('Anderer', 'Another')}</button>` : ''}<button type="button" class="link" data-act="quote">${L('Einstellen', 'Settings')}</button></div></div>${q ? `<p class="lead gw-q">${h(q)}</p>` : ''}</section>`}
     <p><a class="btn" href="#ziele/journal">${L('Journal: alles, was du geschrieben hast', 'Journal: everything you wrote')} ›</a></p>`);
   if (!p) return;
+  view._day = n => goDay(view, n); bindSwipe(view); view.firstElementChild.classList.add('gw-day');
   view._click = (e, act) => {
     if (KD.confirmClick(e)) return;
-    if (act === 'start') return startDay(p); if (act === 'close') return closeDay(p); if (act === 'quote') return quoteForm(p);
+    if (act === 'dprev' || act === 'dnext') return goDay(view, act === 'dprev' ? -1 : 1); if (act === 'dnow') { dayAt = null; return todayView(view); }
+    if (act === 'start') return startDay(p, t); if (act === 'close') return closeDay(p, t); if (act === 'quote') return quoteForm(p);
     if (act === 'next') { shift++; return todayView(view); }
     const b = e.target.closest('[data-big]'); if (b) return void saveDay(p, t, z => { const y = z.big?.[+b.dataset.big]; if (y) y.d = !y.d; });
     const c = e.target.closest('[data-h]'); if (c) { if (state(allHabits().find(y => y.id === c.dataset.h), t) === 'open') setVal(c.dataset.h, t, 'd'); else markForm(c.dataset.h, t); }
   };
 }
-function startDay(p) {
-  const t = today(), x = day(p, t), q = quote(p), n = q ? 3 : 2; let step = 1;
+function startDay(p, t) {
+  const x = day(p, t), past = t !== today(), q = past ? '' : quote(p), n = q ? 3 : 2; let step = 1;
   const m = modal(`<form data-raw id="gwf"><p class="label" id="gwn"></p><div class="gw-steps">${Array.from({ length: n }, () => '<i></i>').join('')}</div>
-    <section data-s="1"><h2>${L('Wofür bist du heute dankbar?', 'What are you grateful for today?')}</h2><textarea name="thanks" rows="5" maxlength="3000" placeholder="${h(L('Eine Sache reicht', 'One thing is enough'))}">${h(x.thanks || '')}</textarea><p class="small muted">${L('Du findest es später im Journal wieder.', 'You can find it later in the journal.')}</p></section>
+    <section data-s="1"><h2>${L('Wofür bist du ' + (past ? 'an diesem Tag' : 'heute') + ' dankbar?', 'What are you grateful for ' + (past ? 'that day?' : 'today?'))}</h2><textarea name="thanks" rows="5" maxlength="3000" placeholder="${h(L('Eine Sache reicht', 'One thing is enough'))}">${h(x.thanks || '')}</textarea><p class="small muted">${L('Du findest es später im Journal wieder.', 'You can find it later in the journal.')}</p></section>
     <section data-s="2" hidden><h2>${L('Welche drei Dinge machen den Tag zum Erfolg?', 'Which three things would make today a success?')}</h2>${[0, 1, 2].map(i => `<label>${i + 1}<input name="b${i}" maxlength="200" autocomplete="off" value="${h(x.big?.[i]?.t || '')}" placeholder="${h(i ? L('Danach', 'Next') : L('Das Wichtigste', 'The most important one'))}"></label>`).join('')}</section>
     ${q ? `<section data-s="3" hidden><p class="label">${L('Spruch des Tages', 'Quote of the day')}</p><p class="gw-q lead">${h(q)}</p></section>` : ''}
     <div class="row"><button class="primary" type="submit" id="gwgo"></button><button type="button" id="gwb">${L('Zurück', 'Back')}</button></div></form>`);
   const f = $('#gwf', m), show = () => {
     f.querySelectorAll('[data-s]').forEach(s => { s.hidden = +s.dataset.s !== step; }); f.querySelectorAll('.gw-steps i').forEach((s, i) => s.classList.toggle('on', i < step));
-    $('#gwn', m).textContent = L(`Schritt ${step} von ${n}`, `Step ${step} of ${n}`); $('#gwgo', m).textContent = step === n ? L('Tag starten', 'Start the day') : L('Weiter', 'Continue'); $('#gwb', m).hidden = step === 1;
+    $('#gwn', m).textContent = L(`Schritt ${step} von ${n}`, `Step ${step} of ${n}`) + (past ? ' · ' + dLong(t) : ''); $('#gwgo', m).textContent = step === n ? past ? L('Speichern', 'Save') : L('Tag starten', 'Start the day') : L('Weiter', 'Continue'); $('#gwb', m).hidden = step === 1;
   };
   $('#gwb', m).onclick = () => { step--; show(); };
   f.onsubmit = e => {
@@ -167,9 +190,9 @@ function startDay(p) {
   };
   show();
 }
-function closeDay(p) {
-  const t = today(), x = day(p, t);
-  const m = modal(`<form data-raw id="gwf"><h2>${L('Tag abschließen', 'Close the day')}</h2>
+function closeDay(p, t) {
+  const x = day(p, t);
+  const m = modal(`<form data-raw id="gwf"><h2>${L('Tag abschließen', 'Close the day')}</h2>${t !== today() ? `<p class="muted">${h(dLong(t))}</p>` : ''}
     ${(x.big || []).map((b, i) => `<label class="check"><input type="checkbox" name="c${i}"${b.d ? ' checked' : ''}> ${h(b.t)}</label>`).join('')}
     <fieldset><legend>${L('Wie war der Tag?', 'How was the day?')}</legend>${MOOD.map(([k, de, en]) => `<label class="check"><input type="radio" name="mood" value="${k}"${(x.mood || 'good') === k ? ' checked' : ''}> ${L(de, en)}</label>`).join('')}</fieldset><p></p>
     <label>${L('Was nimmst du mit?', 'What do you take away?')}<textarea name="note" rows="5" maxlength="3000">${h(x.note || '')}</textarea></label>

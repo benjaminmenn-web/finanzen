@@ -81,7 +81,7 @@ export function page(view, title, body, { person = true } = {}) {
     if (act === 'people') return peopleForm(); if (act === 'import') return importForm();
     view._click?.(e, act);
   };
-  view.onsubmit = null; view.onchange = null; view._click = null;
+  view.onsubmit = null; view.onchange = null; view._click = null; view._day = null;
   view.querySelectorAll('details[data-g]').forEach(d => { d.ontoggle = () => opened.set(d.dataset.g, d.open); });
   if (focusAfter) { const f = document.getElementById(focusAfter); focusAfter = null; f?.focus(); }
 }
