@@ -92,3 +92,60 @@ export function splitPayment(model, loan, amount, date) {
   if (!intAcc) return [[loan.acc, r2(amount), '']];
   return [[loan.acc, r2(amount - zins), ''], [intAcc, zins, '']];
 }
+
+// Regelmäßige Monatsrate: eingetragene Rate, sonst der häufigste Zahlbetrag der letzten 12 Monate (Sonderzahlungen zählen so nicht als Rate)
+function regularPayment(model, loan) {
+  if (loan.payment) return loan.payment;
+  const from = addMonths(today(), -12), cnt = new Map();
+  for (const l of model.ledgerRaw(loan.acc)) if (l.amt > 0 && l.tx.d >= from) { const x = r2(l.tx.f.reduce((s, e) => s + e[1], 0)); cnt.set(x, (cnt.get(x) || 0) + 1); }
+  const best = [...cnt].sort((a, b) => b[1] - a[1])[0];
+  return best && best[1] >= 2 ? best[0] : null;
+}
+
+// Zinsen und Tilgung eines aufgenommenen Darlehens je Monat im Jahr y (ohne Sonderzahlungen).
+// Gerechnet wird ab der Restschuld am Jahresanfang, deshalb zählen schon gebuchte Raten weder doppelt noch fehlen sie.
+// null = nicht berechenbar (keine Rate bekannt, verliehenes Geld)
+export function loanYear(model, loan, y) {
+  if (loan.kind !== 'in') return null;
+  const zins = Array(12).fill(0), tilg = Array(12).fill(0), out = { zins, tilg, payment: null };
+  if (loan.plan?.length) {
+    for (const x of loan.plan) if (x.d.startsWith(y + '-')) { const i = +x.d.slice(5, 7) - 1; zins[i] = r2(zins[i] + x.zins); tilg[i] = r2(tilg[i] + x.tilg); }
+    return out;
+  }
+  const payment = out.payment = regularPayment(model, loan); if (!payment) return null;
+  const t = today(), jan = y + '-01', ledger = model.ledgerRaw(loan.acc);
+  const step = rest => { const z = r2(rest * (loan.rate || 0) / 1200); return { z, t: r2(Math.max(0, Math.min(payment - z, rest))) }; };
+  let mon, rest;
+  if (jan > t.slice(0, 7)) { // Planjahr liegt in der Zukunft: von heute bis zum Jahresanfang fortschreiben
+    rest = Math.max(0, -model.balance(loan.acc)); mon = t.slice(0, 7);
+    if (ledger.some(l => l.amt > 0 && l.tx.d.startsWith(mon))) mon = addMonths(mon + '-01', 1).slice(0, 7);
+  } else { rest = Math.max(0, -model.balance(loan.acc, (+y - 1) + '-12-31')); mon = jan; }
+  if (loan.start && loan.start.slice(0, 7) >= mon) { // Auszahlung erst später: erste Rate im Monat danach
+    rest = Math.max(rest, Math.max(0, -model.balance(loan.acc, loan.start))); mon = addMonths(loan.start.slice(0, 7) + '-01', 1).slice(0, 7);
+  }
+  for (; mon <= y + '-12' && rest > 0.004; mon = addMonths(mon + '-01', 1).slice(0, 7)) {
+    const s = step(rest); rest = r2(rest - s.t);
+    if (mon < jan) continue;
+    const i = +mon.slice(5) - 1; zins[i] = s.z; tilg[i] = s.t;
+    // Schon gebuchte Sonderzahlung senkt die Zinsen der folgenden Monate
+    const extra = r2(ledger.filter(l => l.amt > 0 && l.tx.d.startsWith(mon)).reduce((a, l) => a + l.amt, 0) - s.t);
+    if (extra > payment) rest = Math.max(0, r2(rest - extra));
+  }
+  return out;
+}
+
+// Darlehenszinsen, die im Monat mon auf dem Zinskonto gebucht sind: Zinsanteil aufgeteilter Raten,
+// sonst eine eigene Buchung in Höhe der rechnerischen Zinsen oder der ganzen Rate
+export function bookedInterest(model, loans, intAcc, mon) {
+  const legs = model.ledgerRaw(intAcc).filter(l => l.tx.d.startsWith(mon) && l.amt > 0), used = new Set(); let sum = 0;
+  const open = loans.filter(({ loan }) => {
+    const hit = legs.filter(l => !used.has(l) && l.tx.o.some(x => x[0] === loan.acc));
+    hit.forEach(l => { used.add(l); sum += l.amt; }); return !hit.length;
+  });
+  for (const { loan, payment } of open) {
+    const z = Math.max(0, -model.balance(loan.acc, mon + '-01')) * (loan.rate || 0) / 1200;
+    const l = legs.filter(x => !used.has(x) && ((z > 0 && Math.abs(x.amt - z) <= Math.max(2, z * 0.05)) || (payment && Math.abs(x.amt - payment) < 0.02))).sort((a, b) => Math.abs(a.amt - z) - Math.abs(b.amt - z))[0];
+    if (l) { used.add(l); sum += l.amt; }
+  }
+  return r2(sum);
+}

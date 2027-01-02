@@ -3,6 +3,7 @@
 import { app } from './app.js';
 import { h, $, eur, num2, parseNum, toast, modal, confirmBox, accOptions, monDE, cls } from './ui.js';
 import { today, ym, r2, addMonths } from './model.js';
+import { loanYear, bookedInterest, interestAccOf } from './loans.js';
 
 const M = () => app.model, Vt = () => app.vault;
 const MON = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
@@ -21,7 +22,8 @@ function actual(m, id, mon) { const x = m.monthFlow(id, mon); return r2(m.clsOf(
 const months = y => MON.map((_, i) => y + '-' + String(i + 1).padStart(2, '0'));
 
 // Vorschlag für ein Planjahr:
-// - Einnahmen, Ausgaben, Darlehenstilgung: Ist-Werte des Vorjahres Monat für Monat (noch nicht abgeschlossene Monate aus dem Jahr davor)
+// - Zinsen und Tilgung: für das Planjahr aus Restschuld, Zinssatz und Rate der angelegten Darlehen berechnet (ohne Sonderzahlungen)
+// - Einnahmen, Ausgaben, Darlehen ohne Rate: Ist-Werte des Vorjahres Monat für Monat (noch nicht abgeschlossene Monate aus dem Jahr davor)
 // - Umbuchungen/Sparen (z. B. Kinderkonten): aus Daueraufträgen mit ihren echten Terminen (keine internen Hin-und-her-Buchungen)
 // - Projekte und Anschaffungen werden nicht vorbefüllt (über „+ Konto“ ergänzen)
 function proposal(m, y) {
@@ -32,6 +34,17 @@ function proposal(m, y) {
     const v = MON.map((_, i) => Math.max(0, actual(m, a.id, src(i))));
     if (v.some(x => x > 0.5)) rows[a.id] = v.map(x => Math.round(x));
   }
+  const calc = new Set(), byInt = new Map(), had = m.meta.plans?.[y]?.rows || {};
+  const put = (id, v) => { if (v.some(x => x) || had[id]) { rows[id] = v; calc.add(id); } else delete rows[id]; };
+  for (const loan of m.meta.loans) {
+    const a = m.acc(loan.acc); if (!a || a.inactive || m.ent(loan.acc) === 'g') continue;
+    const r = loanYear(m, loan, y); if (!r) continue;
+    const int = interestAccOf(m, loan), z = r.zins.map(x => Math.round(x)), t = r.tilg.map((x, i) => Math.round(r2(x + r.zins[i])) - (int ? z[i] : 0));
+    put(loan.acc, t);
+    if (int) { const e = byInt.get(int) || { z: Array(12).fill(0), loans: [] }; z.forEach((x, i) => e.z[i] += x); e.loans.push({ loan, payment: r.payment }); byInt.set(int, e); }
+  }
+  // Zinskonto: andere Zinsen des Vorjahres bleiben, die gebuchten Darlehenszinsen werden durch die berechneten ersetzt
+  for (const [id, e] of byInt) put(id, e.z.map((z, i) => z + Math.round(Math.max(0, actual(m, id, src(i)) - bookedInterest(m, e.loans, id, src(i))))));
   for (const r of m.meta.recur.filter(r => !r.paused && r.next && m.isMoney(r.to) && m.isMoney(r.from) && m.ent(r.to) !== 'g' && m.ent(r.from) !== 'g')) {
     const v = rows[r.to] ? [...rows[r.to]] : Array(12).fill(0); let d = r.next, g = 0;
     // Im Planjahr schon ausgeführte Termine mitzählen (sonst fehlt z. B. der Januar, wenn der nächste Termin im Februar liegt)
@@ -40,7 +53,7 @@ function proposal(m, y) {
     while (d <= y + '-12-31' && g++ < 800) { v[+d.slice(5, 7) - 1] += r.amount; d = m.nextDate(r, d); }
     if (v.some(x => x)) rows[r.to] = v.map(x => r2(x));
   }
-  return rows;
+  return { rows, calc };
 }
 
 let year = null, showIst = false;
@@ -129,24 +142,26 @@ export function cashflow(view) {
 
   // Vorhandenen Plan neu vorbefüllen: nur abweichende Konten zeigen, ausgewählte ersetzen, alles andere bleibt
   function refill() {
-    const cur = m.meta.plans[year].rows, neu = proposal(m, year), sum = v => r2((v || []).reduce((a, x) => a + x, 0));
+    const cur = m.meta.plans[year].rows, { rows: neu, calc } = proposal(m, year), sum = v => r2((v || []).reduce((a, x) => a + x, 0));
     const diff = Object.keys(neu).map(Number).filter(id => secOf(m, id) && m.inScope(id) && (!cur[id] || neu[id].some((x, i) => Math.abs(x - (cur[id][i] || 0)) >= 0.005)))
       .sort((a, b) => SECTIONS.indexOf(secOf(m, a)) - SECTIONS.indexOf(secOf(m, b)) || m.accName(a).localeCompare(m.accName(b), 'de'));
     if (!diff.length) return toast('Der Plan entspricht schon den aktuellen Zahlen');
     let sec = null;
     const dd = modal(`<h2>Neu vorbefüllen aus ${+year - 1}</h2>
       <p>Diese Konten bekommen neue Planzahlen. Nimm den Haken weg, wo deine bisherigen Zahlen bleiben sollen. Alle anderen Konten bleiben unverändert.</p>
-      <form id="rff"><div class="row"><button type="button" class="link" id="all">alle</button><button type="button" class="link" id="none">keine</button></div>
+      ${diff.some(id => calc.has(id)) ? '<p class="small muted">Zinsen und Tilgung sind aus deinen Darlehen berechnet. Sonderzahlungen sind nicht enthalten, trag sie danach selbst beim Darlehen ein.</p>' : ''}
+      <form id="rff"><div class="row"><button type="button" class="link" id="all">alle</button><button type="button" class="link" id="none">keine</button>${diff.some(id => calc.has(id)) ? '<button type="button" class="link" id="loans">nur Darlehen</button>' : ''}</div>
       <div class="scroll"><table><thead><tr><th>Konto</th><th class="num">Bisher</th><th class="num">Neuer Betrag</th></tr></thead><tbody>${diff.map(id => {
         const s = secOf(m, id), head = s !== sec ? `<tr class="cat"><td colspan="3"><b>${s.title}</b></td></tr>` : ''; sec = s;
         const same = cur[id] && Math.abs(sum(cur[id]) - sum(neu[id])) < 0.005;
-        return `${head}<tr><td><label class="check"><input type="checkbox" name="a" value="${id}" checked> ${h(m.accName(id))}</label></td><td class="num">${cur[id] ? fmt0(sum(cur[id])) : '–'}</td><td class="num b">${fmt0(sum(neu[id]))}${same ? '<div class="small muted">andere Monate</div>' : ''}</td></tr>`;
+        return `${head}<tr><td><label class="check"><input type="checkbox" name="a" value="${id}" checked> ${h(m.accName(id))}</label></td><td class="num">${cur[id] ? fmt0(sum(cur[id])) : '–'}</td><td class="num b">${fmt0(sum(neu[id]))}${same ? '<div class="small muted">andere Monate</div>' : ''}${calc.has(id) ? '<div class="small muted">aus Darlehen berechnet</div>' : ''}</td></tr>`;
       }).join('')}</tbody></table></div>
       ${plan.fixedAt ? '<p class="small muted">Deine Budgets ändern sich erst, wenn du sie danach erneut festlegst.</p>' : ''}
       <div class="row end"><button type="button" data-close>Abbrechen</button><button class="primary">Übernehmen</button></div></form>`, { wide: true });
     const f = $('#rff', dd), boxes = [...f.querySelectorAll('[name=a]')];
     $('#all', dd).onclick = () => boxes.forEach(c => c.checked = true);
     $('#none', dd).onclick = () => boxes.forEach(c => c.checked = false);
+    $('#loans', dd)?.addEventListener('click', () => boxes.forEach(c => c.checked = calc.has(+c.value)));
     f.onsubmit = async ev => {
       ev.preventDefault(); const sel = boxes.filter(c => c.checked).map(c => +c.value);
       if (!sel.length) return toast('Mindestens ein Konto wählen', 'err');
@@ -188,11 +203,11 @@ function emptyPlan(view) {
   const has = Object.keys(m.meta.plans || {}).sort();
   view.innerHTML = `<div class="row between wrap"><h1>Cashflow-Plan ${year}</h1><div class="row"><button id="py">‹</button><b>${year}</b><button id="ny">›</button></div></div>
   <section class="card"><p>Für ${year} gibt es noch keinen Plan.</p>
-  <div class="choices"><div><h2>Aus ${+year - 1} vorbefüllen</h2><p>Übernimmt je Konto die tatsächlichen Beträge des Vorjahres <b>Monat für Monat</b> (z. B. Versicherung im Fälligkeitsmonat) und ergänzt Daueraufträge mit ihren Terminen. Danach anpassen.</p><button class="primary" id="fromPrev">Vorbefüllen</button></div>
+  <div class="choices"><div><h2>Aus ${+year - 1} vorbefüllen</h2><p>Übernimmt je Konto die tatsächlichen Beträge des Vorjahres <b>Monat für Monat</b> (z. B. Versicherung im Fälligkeitsmonat) und ergänzt Daueraufträge mit ihren Terminen. Zinsen und Tilgung werden aus deinen Darlehen berechnet. Danach anpassen.</p><button class="primary" id="fromPrev">Vorbefüllen</button></div>
   ${has.length ? `<div><h2>Plan ${h(has.at(-1))} kopieren</h2><p>Übernimmt die Planzahlen eines vorhandenen Plans.</p><button id="copy">Kopieren</button></div>` : ''}
   <div><h2>Leer beginnen</h2><p>Konten selbst hinzufügen.</p><button id="empty">Leerer Plan</button></div></div></section>`;
   const create = async rows => { await Vt().saveMeta(meta => { meta.plans = meta.plans || {}; meta.plans[year] = { rows, created: new Date().toISOString() }; }); cashflow(view); };
-  $('#fromPrev').onclick = () => create(proposal(m, year));
+  $('#fromPrev').onclick = () => create(proposal(m, year).rows);
   $('#copy')?.addEventListener('click', () => create(structuredClone(m.meta.plans[has.at(-1)].rows)));
   $('#empty').onclick = () => create({});
   $('#py').onclick = () => { year = String(+year - 1); cashflow(view); };
